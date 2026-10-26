@@ -67,7 +67,6 @@ import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
 import javax.swing.Timer;
 import javax.swing.event.ChangeEvent;
-import javax.swing.event.ChangeListener;
 import com.lttldrgn.portochat.client.util.VersionChecker;
 import com.lttldrgn.portochat.common.User;
 import com.lttldrgn.portochat.server.ServerLauncherGUI;
@@ -188,7 +187,7 @@ public class Client extends JFrame implements ActionListener,
             @Override
             public void mouseClicked(MouseEvent e) {
                 if (e.getClickCount() >= 2) {
-                    String contact = (String) contactList.getSelectedValue();
+                    String contact = contactList.getSelectedValue();
                     if (contact != null) {
                         showUserChatPane(contact);
                     }
@@ -199,7 +198,7 @@ public class Client extends JFrame implements ActionListener,
             @Override
             public void mouseClicked(MouseEvent e) {
                 if (e.getClickCount() >= 2) {
-                    String channel = (String) channelList.getSelectedValue();
+                    String channel = channelList.getSelectedValue();
                     if (channel != null) {
                         joinChannel(channel);
                     }
@@ -332,7 +331,7 @@ public class Client extends JFrame implements ActionListener,
         if (chatContainerDialog == null) {
             chatContainerDialog = new JDialog(this, messages.getString("Client.title.Chat"));
             chatContainerDialog.setLocation(getX() + getWidth(), getY());
-            chatContainerDialog.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
+            chatContainerDialog.setDefaultCloseOperation(javax.swing.WindowConstants.DO_NOTHING_ON_CLOSE);
             chatContainerDialog.addWindowListener(new WindowAdapter() {
                 @Override
                 public void windowClosing(WindowEvent e) {
@@ -464,8 +463,8 @@ public class Client extends JFrame implements ActionListener,
                 joinChannel(channel);
             }
         } else if (e.getActionCommand().equals(ButtonTabComponent.CLOSE_TAB)) {
-            if (e.getSource() instanceof ButtonTabComponent.TabButton) {
-                int i = ((ButtonTabComponent.TabButton) e.getSource()).getComponentIndex();
+            if (e.getSource() instanceof ButtonTabComponent.TabButton tabbutton) {
+                int i = tabbutton.getComponentIndex();
                 String name = tabbedChatPane.getTitleAt(i);
                 if (name.startsWith("#")) {
                     if (connected) {

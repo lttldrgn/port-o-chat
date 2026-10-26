@@ -33,6 +33,10 @@ public class Util {
     private static final SimpleDateFormat formatDate =
             new SimpleDateFormat("MMM-dd hh:mm.ssa");
 
+    private Util() {
+        // hide default constructor for utility class
+    }
+
     public static int getBitValue(int value, int bitStart, int bitMask) {
         if (bitStart > 0) {
             value = value >> bitStart;
@@ -61,11 +65,11 @@ public class Util {
         return sb.toString().toUpperCase();
     }
 
-    public static byte[] concat(byte[] A, byte[] B) {
-        byte[] C = new byte[A.length + B.length];
-        System.arraycopy(A, 0, C, 0, A.length);
-        System.arraycopy(B, 0, C, A.length, B.length);
+    public static byte[] concat(byte[] a, byte[] b) {
+        byte[] c = new byte[a.length + b.length];
+        System.arraycopy(a, 0, c, 0, a.length);
+        System.arraycopy(b, 0, c, a.length, b.length);
 
-        return C;
+        return c;
     }
 }

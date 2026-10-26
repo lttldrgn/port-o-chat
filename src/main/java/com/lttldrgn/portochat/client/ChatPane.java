@@ -48,6 +48,7 @@ import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextPane;
 import javax.swing.SwingUtilities;
+import javax.swing.WindowConstants;
 import javax.swing.event.HyperlinkEvent;
 import javax.swing.event.HyperlinkListener;
 import javax.swing.text.BadLocationException;
@@ -122,7 +123,7 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
                 @Override
                 public void mouseClicked(MouseEvent e) {
                     if (e.getClickCount() >= 2) {
-                        String contact = (String) participantList.getSelectedValue();
+                        String contact = participantList.getSelectedValue();
                         if (contact != null) {
                             rootWindow.showUserChatPane(contact);
                         }
@@ -278,7 +279,7 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
                 String link = temp.substring(currentIndex, endLink);
                 try {
                     // check validity of link
-                    URI uri = new URI(link);
+                    new URI(link);
                 } catch (URISyntaxException ex) {
                     // bad link so do not modify anything
                     currentIndex = endLink;
@@ -631,12 +632,12 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
     }
 
     // main for visual test purposes only
-    public static void main(String args[]) {
+    public static void main(String[] args) {
         ResourceBundle messages = ResourceBundle.getBundle("portochat/resource/MessagesBundle", java.util.Locale.getDefault());
         JFrame frame = new JFrame();
         frame.setSize(600, 400);
         frame.getContentPane().add(createChatPane(null, messages.getString("ChatPane.msg.channel"), messages.getString("ChatPane.msg.bob"), true));
         frame.setVisible(true);
-        frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+        frame.setDefaultCloseOperation(WindowConstants.EXIT_ON_CLOSE);
     }
 }

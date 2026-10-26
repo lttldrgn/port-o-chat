@@ -32,7 +32,6 @@ import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JTextPane;
 import javax.swing.event.HyperlinkEvent;
-import javax.swing.event.HyperlinkListener;
 import javax.swing.text.html.HTMLEditorKit;
 import com.lttldrgn.portochat.client.util.VersionChecker;
 import com.lttldrgn.portochat.common.VersionInfo;
@@ -69,27 +68,20 @@ public class AboutDialog extends JDialog implements ActionListener {
         checkUpdate.addActionListener(this);
         pack();
         
-        textPane.addHyperlinkListener(new HyperlinkListener() {
-
-            @Override
-            public void hyperlinkUpdate(HyperlinkEvent e) {
-                if (e.getEventType() == HyperlinkEvent.EventType.ACTIVATED) {
-                    if (Desktop.isDesktopSupported()) {
-                        Desktop desktop = Desktop.getDesktop();
-                        if (desktop.isSupported(Desktop.Action.BROWSE)) {
-                            try {
-                                desktop.browse(URI.create(e.getDescription()));
-                            } catch (IOException ex) {
-                                JOptionPane.showMessageDialog(textPane, 
-                                        messages.getString("ChatPane.msg.CouldNotLaunchDefaultBrowserSeeLogForReason"));
-                                logger.log(Level.INFO, 
-                                        messages.getString("ChatPane.msg.CouldNotLaunchBrowser"), ex);
-                            }
-                        }
+        textPane.addHyperlinkListener(e -> {
+            if (e.getEventType() == HyperlinkEvent.EventType.ACTIVATED && Desktop.isDesktopSupported()) {
+                Desktop desktop = Desktop.getDesktop();
+                if (desktop.isSupported(Desktop.Action.BROWSE)) {
+                    try {
+                        desktop.browse(URI.create(e.getDescription()));
+                    } catch (IOException ex) {
+                        JOptionPane.showMessageDialog(textPane,
+                                messages.getString("ChatPane.msg.CouldNotLaunchDefaultBrowserSeeLogForReason"));
+                        logger.log(Level.INFO,
+                                messages.getString("ChatPane.msg.CouldNotLaunchBrowser"), ex);
                     }
                 }
             }
-            
         });
     }
     
@@ -116,22 +108,18 @@ public class AboutDialog extends JDialog implements ActionListener {
      * software is up to date.
      */
     private void checkForNewerVersion() {
-        VersionChecker.checkVersion(new VersionChecker.VersionResultCallback() {
-
-            @Override
-            public void onResult(VersionChecker.VersionResultEnum result) {
-                switch(result) {
-                    case CONNECTION_ERROR:
-                        JOptionPane.showMessageDialog(AboutDialog.this, 
-                                "Can not check for updates at this time.  Please check your internet connection");
-                        break;
-                    case OUT_OF_DATE:
-                        JOptionPane.showMessageDialog(AboutDialog.this, "A newer version is available");
-                        break;
-                    case UP_TO_DATE:
-                        JOptionPane.showMessageDialog(AboutDialog.this, "Software is up to date.");
-                        break;
-                }
+        VersionChecker.checkVersion(result -> {
+            switch(result) {
+                case CONNECTION_ERROR:
+                    JOptionPane.showMessageDialog(AboutDialog.this,
+                            "Can not check for updates at this time.  Please check your internet connection");
+                    break;
+                case OUT_OF_DATE:
+                    JOptionPane.showMessageDialog(AboutDialog.this, "A newer version is available");
+                    break;
+                case UP_TO_DATE:
+                    JOptionPane.showMessageDialog(AboutDialog.this, "Software is up to date.");
+                    break;
             }
         });
     }

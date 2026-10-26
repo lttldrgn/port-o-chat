@@ -14,7 +14,12 @@ import java.util.ResourceBundle;
  * @author Brandon
  */
 public class GuiUtil {
-    private static final int X_DEFAULT = 0, Y_DEFAULT = 0;
+    private GuiUtil() {
+        // Utility class, not meant to be instantiated
+    }
+
+    private static final int X_DEFAULT = 0;
+    private static final int Y_DEFAULT = 0;
 
     private static final String POSITION = "Position";
     private static final String USERNAME = "username";

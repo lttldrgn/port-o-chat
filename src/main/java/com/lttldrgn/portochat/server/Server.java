@@ -57,7 +57,7 @@ public class Server {
     private ServerConnectionHandler connection;
     private final Timer timer;
     private final TimerTask task;
-    private final int CLIENT_POLL_INTERVAL_MILLIS = 60000;
+    private static final int CLIENT_POLL_INTERVAL_MILLIS = 60000;
     
     /**
      * Public constructor
@@ -144,9 +144,8 @@ public class Server {
 
             User user = userDatabase.getUserOfSocket(socket);
 
-            if (defaultData instanceof ProtoMessage) {
-                handleProtoMessage((ProtoMessage)defaultData, user, socket);
-                
+            if (defaultData instanceof ProtoMessage protoMessage) {
+                handleProtoMessage(protoMessage, user, socket);
             } else {
                 logger.log(Level.WARNING, "Unhandled message: {0}", defaultData);
             }
@@ -158,7 +157,7 @@ public class Server {
             case NOTIFICATION:
                 Notification notification = protoMessage.getMessage().getNotification();
                 if (notification != null) {
-                    handleNotification(user, notification, socket);
+                    handleNotification(user, notification);
                 }
                 break;
             case REQUEST:
@@ -170,7 +169,7 @@ public class Server {
             case RESPONSE:
                 Response response = protoMessage.getMessage().getResponse();
                 if (response != null) {
-                    handleResponse(response, user, socket);
+                    handleResponse(response, socket);
                 }
                 break;
             case PING:
@@ -215,6 +214,7 @@ public class Server {
                 break;
             case SetUserPublicKey:
                 handleSetUserPublicKey(user, request, socket);
+                break;
             case UserList:
             {
                 PortoChatMessage userList = ProtoUtil.createUserList(userDatabase.getUserList(), null);
@@ -228,11 +228,9 @@ public class Server {
         }
     }
 
-    private void handleResponse(Response response, User user, Socket socket) {
-        switch (response.getResponseType()) {
-            case ServerKeyAccepted:
-                userDatabase.setSocketIsEncrypted(socket, true);
-                break;
+    private void handleResponse(Response response, Socket socket) {
+        if (response.getResponseType().equals(Response.ResponseType.ServerKeyAccepted)) {
+            userDatabase.setSocketIsEncrypted(socket, true);
         }
     }
     private void handleSetUserNameRequest(User user, String newName, Socket socket) {
@@ -315,7 +313,7 @@ public class Server {
         sendToChannelUsers(channel, user, protoMessage);
     }
 
-    private void handleNotification(User user, Notification notification, Socket socket) {
+    private void handleNotification(User user, Notification notification) {
         switch (notification.getNotificationDataCase()) {
             case CHANNELPART:
                 handleChannelPartNotification(user, notification.getChannelPart());
@@ -348,7 +346,7 @@ public class Server {
         User user = ProtoUtil.convertToUser(userConnection.getUser());
         // Should be only getting disconnects here, but check anyway
         if (!userConnection.getConnected()) {
-            boolean success = userDatabase.removeUser(user);
+            userDatabase.removeUser(user);
 
             ArrayList<String> userChannelList =
                     (ArrayList<String>) channelDatabase.getUserChannels(user);
@@ -406,7 +404,7 @@ public class Server {
         }
     }
     private void sendToAllSockets(List<Socket> userSocketList, DefaultData data) {
-        if (userSocketList != null && userSocketList.size() > 0) {
+        if (userSocketList != null && !userSocketList.isEmpty()) {
             for (Socket userSocket : userSocketList) {
                 connection.writeData(userSocket, data);
             }
@@ -442,7 +440,7 @@ public class Server {
         sendToAllSockets(userSocketList, pingMessage);
     }
     
-    private final long CLIENT_TIMEOUT = 3 * 60 * 1000;
+    private static final int CLIENT_TIMEOUT = 2 * CLIENT_POLL_INTERVAL_MILLIS;
     private void removeStaleClients() {
         long now = System.currentTimeMillis();
         for (User user : userDatabase.getUserList()) {

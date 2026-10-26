@@ -16,6 +16,8 @@
  */
 package com.lttldrgn.portochat.server;
 
+import java.util.logging.Logger;
+
 import com.lttldrgn.portochat.common.Settings;
 
 /**
@@ -23,15 +25,14 @@ import com.lttldrgn.portochat.common.Settings;
  * @author Mike
  */
 public class ServerLauncher {
-    
-    public static void main (String args[]) {
+    private static final Logger LOGGER = Logger.getLogger(ServerLauncher.class.getName()); 
+    public static void main (String[] args) {
         int port = Settings.DEFAULT_SERVER_PORT;
         if (args.length > 0) {
             try {
                 port = Integer.parseInt(args[0]);
             } catch (NumberFormatException nfe) {
-                System.out.println("Error in arguments.  Using default port " +
-                        port);
+                LOGGER.severe("Error in arguments.  Using default port " + port);
             }
         }
         Server server = new Server();

@@ -13,6 +13,8 @@ import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
+import javax.swing.WindowConstants;
+
 import com.lttldrgn.portochat.common.Settings;
 
 /**
@@ -53,9 +55,9 @@ public class ServerLauncherGUI extends JFrame implements ActionListener {
         server.bind(port);
     }
     
-    public static void main(String args[]) {
+    public static void main(String[] args) {
        ServerLauncherGUI gui = getServerLauncherGUI();
-       gui.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+       gui.setDefaultCloseOperation(WindowConstants.EXIT_ON_CLOSE);
        gui.setVisible(true);
        System.out.println("Server Launched");
     }
