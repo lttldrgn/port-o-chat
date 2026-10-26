@@ -136,26 +136,15 @@ public class User {
         if (getClass() != obj.getClass()) {
             return false;
         }
+        // Identity is the id only; name and host can change while the user
+        // is a key in the server's hash maps
         final User other = (User) obj;
-        if (!Objects.equals(this.id, other.id)) {
-            return false;
-        }
-        if (!Objects.equals(this.name, other.name)) {
-            return false;
-        }
-        if (!Objects.equals(this.host, other.host)) {
-            return false;
-        }
-        return true;
+        return Objects.equals(this.id, other.id);
     }
 
     @Override
     public int hashCode() {
-        int hash = 3;
-        hash = 29 * hash + Objects.hashCode(this.id);
-        hash = 29 * hash + Objects.hashCode(this.name);
-        hash = 29 * hash + Objects.hashCode(this.host);
-        return hash;
+        return Objects.hashCode(this.id);
     }
 
     @Override
