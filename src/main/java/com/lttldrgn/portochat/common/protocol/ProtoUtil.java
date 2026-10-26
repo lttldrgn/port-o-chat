@@ -142,9 +142,16 @@ public class ProtoUtil {
 
     private static UserData convertToUserData(User user) {
         UserData.Builder userData = UserData.newBuilder();
-        userData.setId(user.getId());
-        userData.setName(user.getName());
-        userData.setHost(user.getHost());
+        // protobuf setters throw on null, and name is null until the user registers
+        if (user.getId() != null) {
+            userData.setId(user.getId());
+        }
+        if (user.getName() != null) {
+            userData.setName(user.getName());
+        }
+        if (user.getHost() != null) {
+            userData.setHost(user.getHost());
+        }
         return userData.build();
     }
 

@@ -127,7 +127,7 @@ public class UserDatabase {
      * 
      * @param user the user to be removed
      * 
-     * @return true if successful
+     * @return true if the user had registered a user name and was removed
      */
     public boolean removeUser(User user) {
 
@@ -141,6 +141,17 @@ public class UserDatabase {
             logger.log(Level.INFO, "{0} has been removed",
                     new Object[] { user });
             success = true;
+        } else {
+            // Connection that never registered a user name
+            for (Map.Entry<Socket, User> entry : socketMap.entrySet()) {
+                if (entry.getValue().equals(user)) {
+                    socketMap.remove(entry.getKey());
+                    socketEncryptionMap.remove(entry.getKey());
+                    logger.log(Level.INFO, "Unregistered connection {0} has been removed",
+                            new Object[] { user });
+                    break;
+                }
+            }
         }
 
         return success;
@@ -282,7 +293,8 @@ public class UserDatabase {
     }
 
     public boolean isSocketEncrypted(Socket socket) {
-        return socketEncryptionMap.get(socket);
+        // socket is no longer in the map if the user disconnected
+        return Boolean.TRUE.equals(socketEncryptionMap.get(socket));
     }
 
     /**

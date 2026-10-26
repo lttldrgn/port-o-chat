@@ -346,7 +346,7 @@ public class Server {
         User user = ProtoUtil.convertToUser(userConnection.getUser());
         // Should be only getting disconnects here, but check anyway
         if (!userConnection.getConnected()) {
-            userDatabase.removeUser(user);
+            boolean registered = userDatabase.removeUser(user);
 
             ArrayList<String> userChannelList =
                     (ArrayList<String>) channelDatabase.getUserChannels(user);
@@ -357,6 +357,12 @@ public class Server {
                 if (!channelDatabase.channelExists(channel)) {
                     notifyChannelStatusChange(channel, false);
                 }
+            }
+
+            if (!registered) {
+                // Other clients never knew about this user
+                logger.log(Level.INFO, "Unknown user {0}", new Object[]{userConnection.toString()});
+                return;
             }
         }
 

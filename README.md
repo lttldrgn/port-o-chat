@@ -6,7 +6,7 @@ Port-o-chat is a small and portable chat client and server for LANs or small int
 * Person to person chat
 * Group chat through channels
 * Easily run your own local server
-* Client/server message encryption (not end to end)
+* Client/server message encryption (for demonstration only, not end to end)
 
 ## Why another chat client?
 
