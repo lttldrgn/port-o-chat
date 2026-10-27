@@ -168,9 +168,10 @@ public class ConnectionHandler {
      * 
      * @param socket The socket this message came from
      * @param defulatData the data to be sent
+     * @param local true if the data was generated locally rather than received from the network
      */
-    private void fireIncomingMessage(Socket socket, DefaultData defaultData) {
-        NetEvent e = new NetEvent(socket, defaultData);
+    private void fireIncomingMessage(Socket socket, DefaultData defaultData, boolean local) {
+        NetEvent e = new NetEvent(socket, defaultData, local);
 
         if (listeners != null) {
 
@@ -299,17 +300,15 @@ public class ConnectionHandler {
 
                     // Retrieve any data that needs to be sent to listeners
                     List<DefaultData> listenerDataList = handler.getListenerData();
-                    if (listenerDataList != null
-                            && listenerDataList.size() > 0) {
+                    if (listenerDataList != null && !listenerDataList.isEmpty()) {
                         for (DefaultData defaultData : listenerDataList) {
-                            fireIncomingMessage(incomingSocket, defaultData);
+                            fireIncomingMessage(incomingSocket, defaultData, false);
                         }
                     }
 
                     // Retrieve any data that needs to be sent to the socket
                     List<DefaultData> socketDataList = handler.getSocketData();
-                    if (socketDataList != null
-                            && socketDataList.size() > 0) {
+                    if (socketDataList != null && !socketDataList.isEmpty()) {
                         for (DefaultData defaultData : socketDataList) {
 
                             writeData(incomingSocket, defaultData);
@@ -357,7 +356,7 @@ public class ConnectionHandler {
                 EncryptionManager.getInstance().setServerSecretKey(null);
             }
             ProtoMessage userConnectStatus = new ProtoMessage(ProtoUtil.createUserConnectionStatus(theUser, false));
-            fireIncomingMessage(incomingSocket, userConnectStatus);
+            fireIncomingMessage(incomingSocket, userConnectStatus, true);
         }
     }
 

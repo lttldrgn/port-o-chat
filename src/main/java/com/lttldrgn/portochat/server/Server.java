@@ -74,7 +74,8 @@ public class Server {
                     pingAllClients();
                     removeStaleClients();
                 } catch (Exception e) {
-                    
+                    // keep the timer alive, but don't hide the failure
+                    logger.log(Level.SEVERE, "Error pinging clients", e);
                 }
             }
         };
@@ -145,19 +146,19 @@ public class Server {
             User user = userDatabase.getUserOfSocket(socket);
 
             if (defaultData instanceof ProtoMessage protoMessage) {
-                handleProtoMessage(protoMessage, user, socket);
+                handleProtoMessage(protoMessage, user, socket, event.isLocal());
             } else {
                 logger.log(Level.WARNING, "Unhandled message: {0}", defaultData);
             }
         }
     }
 
-    private void handleProtoMessage(ProtoMessage protoMessage, User user, Socket socket) {
+    private void handleProtoMessage(ProtoMessage protoMessage, User user, Socket socket, boolean local) {
         switch (protoMessage.getMessage().getApplicationMessageCase()) {
             case NOTIFICATION:
                 Notification notification = protoMessage.getMessage().getNotification();
                 if (notification != null) {
-                    handleNotification(user, notification);
+                    handleNotification(user, notification, local);
                 }
                 break;
             case REQUEST:
@@ -265,7 +266,7 @@ public class Server {
                 // update channel database
                 channelDatabase.renameUser(oldUserName, newName);
             }
-            ProtoMessage usernameSet = new ProtoMessage(ProtoUtil.createUserNameSetNotification(newName));
+            ProtoMessage usernameSet = new ProtoMessage(ProtoUtil.createUserNameSetNotification(newName, user.getId()));
             connection.writeData(socket, usernameSet);
         } else {
             ProtoMessage usernameInUse = new ProtoMessage(ProtoUtil.createUserNameInUseError(newName));
@@ -313,13 +314,19 @@ public class Server {
         sendToChannelUsers(channel, user, protoMessage);
     }
 
-    private void handleNotification(User user, Notification notification) {
+    private void handleNotification(User user, Notification notification, boolean local) {
         switch (notification.getNotificationDataCase()) {
             case CHANNELPART:
                 handleChannelPartNotification(user, notification.getChannelPart());
                 break;
             case USERCONNECTIONSTATUS:
-                handleUserConnectionStatus(notification.getUserConnectionStatus());
+                // Only the server's connection handler reports connection
+                // status. Clients could otherwise disconnect other users.
+                if (local) {
+                    handleUserConnectionStatus(notification.getUserConnectionStatus());
+                } else {
+                    logger.log(Level.WARNING, "Ignoring connection status sent by {0}", user);
+                }
                 break;
             default:
                 logger.log(Level.INFO, "Unsupported notification type: {0}", notification.getNotificationDataCase());
@@ -377,8 +384,14 @@ public class Server {
     }
 
     private void handleChatMessage(ChatMessage chatMessage, Socket socket, User user) {
+        if (user.getName() == null) {
+            logger.log(Level.WARNING, "Ignoring chat message from unregistered user {0}", user);
+            return;
+        }
+
+        // Use the sender from the socket rather than trusting the message.
         ProtoMessage protoMessage = new ProtoMessage(ProtoUtil.createChatMessage(
-                chatMessage.getSenderId(),
+                user.getId(),
                 chatMessage.getDestinationId(),
                 chatMessage.getIsChannel(),
                 chatMessage.getMessage(),
@@ -404,7 +417,11 @@ public class Server {
             if (toUserSocket != null) {
                 connection.writeData(toUserSocket, protoMessage);
             } else {
-                ProtoMessage doesNotExist = new ProtoMessage(ProtoUtil.createUserDoesNotExist(user));
+                // Report the missing recipient. Only its id is known since it
+                // is no longer in the user database.
+                User missingUser = new User();
+                missingUser.setId(chatMessage.getDestinationId());
+                ProtoMessage doesNotExist = new ProtoMessage(ProtoUtil.createUserDoesNotExist(missingUser));
                 connection.writeData(socket, doesNotExist);
             }
         }

@@ -259,11 +259,12 @@ public class ProtoUtil {
     /**
      * Create a UserNameSet notification
      * @param name Name that was set
+     * @param id Id of the user the name was set for
      * @return PortoChatMessage
      */
-    public static PortoChatMessage createUserNameSetNotification(String name) {
+    public static PortoChatMessage createUserNameSetNotification(String name, String id) {
         PortoChatMessage.Builder appMessage = PortoChatMessage.newBuilder();
-        appMessage.getNotificationBuilder().getUserNameSetBuilder().setName(name);
+        appMessage.getNotificationBuilder().getUserNameSetBuilder().setName(name).setId(id);
         return appMessage.build();
     }
 
