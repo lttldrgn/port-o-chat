@@ -32,7 +32,8 @@ public class User {
     private String id;
     private String name = null;
     private String host = null;
-    private long lastSeen;
+    // written by the client's thread and read by the server's ping timer
+    private volatile long lastSeen;
     private SecretKey secretKey = null;
     private PublicKey clientPublicKey = null;
     private List<BufferHandler> handlers = null;

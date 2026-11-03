@@ -18,6 +18,7 @@ package com.lttldrgn.portochat.server;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import java.io.IOException;
@@ -250,6 +251,37 @@ class ServerIntegrationTest {
         }
     }
 
+    @Test
+    void staleClientsAreDisconnected() throws Exception {
+        TestClient stale = registeredClient("stale");
+        TestClient active = registeredClient("active");
+        TestClient unnamed = client();
+        unnamed.sync();
+        long staleTime = System.currentTimeMillis();
+        Thread.sleep(50);
+
+        // answering a ping is what keeps a client from being stale
+        active.send(ProtoUtil.createPong(0));
+        active.sync();
+
+        // stale and unnamed were last seen before staleTime, active after it
+        server.removeStaleClients(staleTime + Server.CLIENT_TIMEOUT_MILLIS + 25);
+
+        stale.waitForServerDisconnect();
+        unnamed.waitForServerDisconnect();
+        active.waitFor(m -> m.hasNotification()
+                && m.getNotification().hasUserConnectionStatus()
+                && !m.getNotification().getUserConnectionStatus().getConnected()
+                && m.getNotification().getUserConnectionStatus().getUser().getId().equals(stale.id));
+
+        active.send(ProtoUtil.createUserListRequest());
+        PortoChatMessage userList = active.waitFor(PortoChatMessage::hasUserList);
+        assertTrue(userList.getUserList().getUsersList().stream()
+                .noneMatch(user -> user.getId().equals(stale.id)), "stale user still listed");
+        assertTrue(userList.getUserList().getUsersList().stream()
+                .anyMatch(user -> user.getId().equals(active.id)), "active user missing");
+    }
+
     private static void awaitThenSend(CountDownLatch start, TestClient client, PortoChatMessage message) {
         try {
             start.await();
@@ -318,6 +350,17 @@ class ServerIntegrationTest {
         void sync() throws InterruptedException {
             send(ProtoUtil.createChannelListRequest());
             waitFor(PortoChatMessage::hasChannelList);
+        }
+
+        /**
+         * Waits for the server to close this client's connection. The
+         * connection handler reports that as a connection status without
+         * a user, unlike the server's notifications about other users.
+         */
+        void waitForServerDisconnect() throws InterruptedException {
+            waitFor(m -> m.hasNotification()
+                    && m.getNotification().hasUserConnectionStatus()
+                    && !m.getNotification().getUserConnectionStatus().hasUser());
         }
 
         String nextChatText() throws InterruptedException {
