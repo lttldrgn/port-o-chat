@@ -262,9 +262,6 @@ public class Server {
                 ArrayList<Socket> userSocketList
                         = (ArrayList<Socket>) userDatabase.getSocketList();
                 sendToAllSockets(userSocketList, userConnection);
-            } else {
-                // update channel database
-                channelDatabase.renameUser(oldUserName, newName);
             }
             ProtoMessage usernameSet = new ProtoMessage(ProtoUtil.createUserNameSetNotification(newName, user.getId()));
             connection.writeData(socket, usernameSet);
@@ -302,11 +299,10 @@ public class Server {
 
     private void handleChannelJoinRequest(User user, Request request) {
         String channel = request.getStringRequestData().getValue();
-        if (!channelDatabase.channelExists(channel)) {
-            // Creating channel, notify all users
+        if (channelDatabase.addUserToChannel(channel, user)) {
+            // Created channel, notify all users
             notifyChannelStatusChange(channel, true);
         }
-        channelDatabase.addUserToChannel(channel, user);
 
         // notify all apps
         Portochat.PortoChatMessage join = ProtoUtil.createChannelJoinNotification(channel, user.getId());
@@ -335,9 +331,13 @@ public class Server {
 
     private void handleChannelPartNotification(User user, ChannelPart channelPart) {
         String channel = channelPart.getChannel();
-        channelDatabase.removeUserFromChannel(channel, user);
+        if (!channelDatabase.isUserInChannel(channel, user)) {
+            logger.log(Level.INFO, "{0} tried to leave {1} without being in it",
+                    new Object[]{user, channel});
+            return;
+        }
 
-        if (!channelDatabase.channelExists(channel)) {
+        if (channelDatabase.removeUserFromChannel(channel, user)) {
             // Channel was removed when user left so notify all users of removal
             notifyChannelStatusChange(channel, false);
         } else {
@@ -355,15 +355,9 @@ public class Server {
         if (!userConnection.getConnected()) {
             boolean registered = userDatabase.removeUser(user);
 
-            ArrayList<String> userChannelList =
-                    (ArrayList<String>) channelDatabase.getUserChannels(user);
-
-            channelDatabase.removeUserFromAllChannels(user);
-
-            for (String channel : userChannelList) {
-                if (!channelDatabase.channelExists(channel)) {
-                    notifyChannelStatusChange(channel, false);
-                }
+            // Notify of channels removed because this user was the last one in them
+            for (String channel : channelDatabase.removeUserFromAllChannels(user)) {
+                notifyChannelStatusChange(channel, false);
             }
 
             if (!registered) {
@@ -397,18 +391,17 @@ public class Server {
                 chatMessage.getMessage(),
                 chatMessage.getIsAction()));
         if (chatMessage.getIsChannel()) {
-            // Send to all users in channel
-            ArrayList<Socket> userSocketList
-                    = (ArrayList<Socket>) channelDatabase.getSocketsOfUsersInChannel(
-                            chatMessage.getDestinationId(),
-                            user);
-
-            if (userSocketList != null) {
-                for (Socket userSocket : userSocketList) {
-                    connection.writeData(userSocket, protoMessage);
-                }
+            String channel = chatMessage.getDestinationId();
+            // Only this user's own thread changes their channel membership,
+            // so the channel can't go away after this check
+            if (channelDatabase.isUserInChannel(channel, user)) {
+                // Send to all other users in channel
+                sendToChannelUsers(channel, user, protoMessage);
+            } else if (channelDatabase.channelExists(channel)) {
+                logger.log(Level.WARNING, "Ignoring message from {0} to {1}, not in channel",
+                        new Object[]{user, channel});
             } else {
-                ProtoMessage doesNotExist = new ProtoMessage(ProtoUtil.createChannelDoesNotExistError(chatMessage.getDestinationId()));
+                ProtoMessage doesNotExist = new ProtoMessage(ProtoUtil.createChannelDoesNotExistError(channel));
                 connection.writeData(socket, doesNotExist);
             }
         } else {
