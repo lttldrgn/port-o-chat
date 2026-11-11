@@ -288,37 +288,14 @@ public class ConnectionHandler {
             byte[] buffer;
 
             while (processingIncoming && (buffer = readMessage()) != null) {
-
-                for (BufferHandler handler : getHandlers(incomingSocket)) {
-
-                    // If finished go to next, remove on outgoing
-                    if (handler.isFinished()) {
-                        continue;
-                    }
-
-                    handler.processIncoming(incomingSocket, buffer, buffer.length);
-
-                    // Retrieve any data that needs to be sent to listeners
-                    List<DefaultData> listenerDataList = handler.getListenerData();
-                    if (listenerDataList != null && !listenerDataList.isEmpty()) {
-                        for (DefaultData defaultData : listenerDataList) {
-                            fireIncomingMessage(incomingSocket, defaultData, false);
-                        }
-                    }
-
-                    // Retrieve any data that needs to be sent to the socket
-                    List<DefaultData> socketDataList = handler.getSocketData();
-                    if (socketDataList != null && !socketDataList.isEmpty()) {
-                        for (DefaultData defaultData : socketDataList) {
-
-                            writeData(incomingSocket, defaultData);
-                        }
-                    }
-
-                    // If this handler consumes the message, stop iterating
-                    if (handler.isMessageConsumed()) {
-                        break;
-                    }
+                try {
+                    processMessage(buffer);
+                } catch (RuntimeException ex) {
+                    // Leave the loop so the disconnect below still runs.
+                    // Otherwise the user would never be cleaned up.
+                    reportError(user, Level.SEVERE,
+                            "Error processing message, disconnecting", ex);
+                    break;
                 }
             }
 
@@ -337,6 +314,45 @@ public class ConnectionHandler {
             }
         }
         
+        /**
+         * Runs a single message through the socket's handlers
+         *
+         * @param buffer The message read from the socket
+         */
+        private void processMessage(byte[] buffer) {
+            for (BufferHandler handler : getHandlers(incomingSocket)) {
+
+                // If finished go to next, remove on outgoing
+                if (handler.isFinished()) {
+                    continue;
+                }
+
+                handler.processIncoming(incomingSocket, buffer, buffer.length);
+
+                // Retrieve any data that needs to be sent to listeners
+                List<DefaultData> listenerDataList = handler.getListenerData();
+                if (listenerDataList != null && !listenerDataList.isEmpty()) {
+                    for (DefaultData defaultData : listenerDataList) {
+                        fireIncomingMessage(incomingSocket, defaultData, false);
+                    }
+                }
+
+                // Retrieve any data that needs to be sent to the socket
+                List<DefaultData> socketDataList = handler.getSocketData();
+                if (socketDataList != null && !socketDataList.isEmpty()) {
+                    for (DefaultData defaultData : socketDataList) {
+
+                        writeData(incomingSocket, defaultData);
+                    }
+                }
+
+                // If this handler consumes the message, stop iterating
+                if (handler.isMessageConsumed()) {
+                    break;
+                }
+            }
+        }
+
         /**
          * Sends a disconnect message for the user associated to this thread
          * 

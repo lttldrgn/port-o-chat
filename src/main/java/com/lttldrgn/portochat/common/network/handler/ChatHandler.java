@@ -17,6 +17,7 @@
 package com.lttldrgn.portochat.common.network.handler;
 
 import java.net.Socket;
+import java.util.ArrayList;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import javax.crypto.SecretKey;
@@ -49,19 +50,28 @@ public class ChatHandler extends BufferHandler {
     
     @Override
     public boolean processIncoming(Socket socket, byte[] buffer, int length) {
-        boolean error = false;
-
-        logger.log(Level.FINEST, "ChatHandler.processOutgoing");
+        logger.log(Level.FINEST, "ChatHandler.processIncoming");
+        if (length < 1) {
+            // not even the encryption flag is present
+            logger.log(Level.WARNING, "Ignoring empty message");
+            listenerDataList = new ArrayList<>();
+            return false;
+        }
         int newLength = length-1;
         byte[] parseBuffer = new byte[newLength];
         System.arraycopy(buffer, 1, parseBuffer, 0, newLength);
         if (buffer[0] == 1 && isEncryptionEnabled(socket)) {
             parseBuffer = encryptionManager.decrypt(getSecretKey(socket), parseBuffer);
+            if (parseBuffer == null || parseBuffer.length == 0) {
+                logger.log(Level.WARNING, "Ignoring message that could not be decrypted");
+                listenerDataList = new ArrayList<>();
+                return false;
+            }
             newLength = parseBuffer.length;
         }
         listenerDataList = protocolHandler.processData(parseBuffer, newLength);
-        
-        return (!error);
+
+        return true;
     }
     
     @Override
