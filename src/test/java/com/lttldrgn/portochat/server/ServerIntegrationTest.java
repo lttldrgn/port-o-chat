@@ -1,0 +1,346 @@
+/*
+ *  This file is a part of port-o-chat.
+ *
+ *  port-o-chat is free software: you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License as published by
+ *  the Free Software Foundation, either version 3 of the License, or
+ *  (at your option) any later version.
+ *
+ *  This program is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *  GNU General Public License for more details.
+ *
+ *  You should have received a copy of the GNU General Public License
+ *  along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ */
+package com.lttldrgn.portochat.server;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.fail;
+
+import java.io.IOException;
+import java.net.ServerSocket;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Predicate;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import com.lttldrgn.portochat.common.User;
+import com.lttldrgn.portochat.common.network.ConnectionHandler;
+import com.lttldrgn.portochat.common.protocol.ProtoMessage;
+import com.lttldrgn.portochat.common.protocol.ProtoUtil;
+import com.lttldrgn.portochat.proto.Portochat.PortoChatMessage;
+
+/**
+ * Runs a real server and talks to it over sockets with minimal test clients.
+ *
+ * The server is shared by all tests, so every test uses its own user and
+ * channel names. Each client socket is handled by its own server thread, so
+ * tests use {@link TestClient#sync()} instead of sleeping: once the reply to
+ * a request arrives, the server has finished everything that client sent
+ * before it.
+ */
+class ServerIntegrationTest {
+
+    private static final long TIMEOUT_MILLIS = 5000;
+    private static final AtomicInteger nameCounter = new AtomicInteger();
+    private static Server server;
+    private static int port;
+
+    private final List<TestClient> clients = new CopyOnWriteArrayList<>();
+
+    @BeforeAll
+    static void startServer() throws IOException {
+        try (ServerSocket freePort = new ServerSocket(0)) {
+            port = freePort.getLocalPort();
+        }
+        server = new Server();
+        if (!server.bind(port)) {
+            throw new IllegalStateException("Unable to bind test server to port " + port);
+        }
+    }
+
+    @AfterAll
+    static void stopServer() {
+        server.shutdown();
+    }
+
+    @AfterEach
+    void disconnectClients() {
+        clients.forEach(TestClient::close);
+    }
+
+    @Test
+    void userNameSetIncludesUserId() throws Exception {
+        TestClient alice = registeredClient("alice");
+        assertFalse(alice.id.isEmpty());
+    }
+
+    @Test
+    void directMessageSenderComesFromSocket() throws Exception {
+        TestClient alice = registeredClient("alice");
+        TestClient bob = registeredClient("bob");
+
+        alice.send(ProtoUtil.createChatMessage("spoofed", bob.id, false, "hi bob", false));
+
+        PortoChatMessage received = bob.waitFor(PortoChatMessage::hasChatMessage);
+        assertEquals(alice.id, received.getChatMessage().getSenderId());
+    }
+
+    @Test
+    void channelMessageSenderComesFromSocket() throws Exception {
+        TestClient alice = registeredClient("alice");
+        TestClient bob = registeredClient("bob");
+        String channel = uniqueName("#chan");
+        alice.join(channel);
+        bob.join(channel);
+
+        alice.send(ProtoUtil.createChatMessage("spoofed", channel, true, "hi channel", false));
+
+        PortoChatMessage received = bob.waitFor(PortoChatMessage::hasChatMessage);
+        assertEquals(alice.id, received.getChatMessage().getSenderId());
+    }
+
+    @Test
+    void chatFromUnregisteredUserIsDropped() throws Exception {
+        TestClient bob = registeredClient("bob");
+        TestClient unnamed = client();
+        TestClient alice = registeredClient("alice");
+
+        unnamed.send(ProtoUtil.createChatMessage("", bob.id, false, "who am I", false));
+        unnamed.sync();
+        alice.send(ProtoUtil.createChatMessage("", bob.id, false, "from alice", false));
+
+        assertEquals("from alice", bob.nextChatText());
+    }
+
+    @Test
+    void disconnectSentByClientIsIgnored() throws Exception {
+        TestClient alice = registeredClient("alice");
+        TestClient bob = registeredClient("bob");
+
+        User fakeBob = new User();
+        fakeBob.setId(bob.id);
+        fakeBob.setName(bob.name);
+        fakeBob.setHost("127.0.0.1");
+        alice.send(ProtoUtil.createUserConnectionStatus(fakeBob, false));
+        alice.sync();
+        alice.send(ProtoUtil.createChatMessage("", bob.id, false, "still there?", false));
+
+        assertEquals("still there?", bob.nextChatText());
+    }
+
+    @Test
+    void messageToMissingUserReportsMissingUser() throws Exception {
+        TestClient alice = registeredClient("alice");
+
+        alice.send(ProtoUtil.createChatMessage("", "no-such-id", false, "hello?", false));
+
+        PortoChatMessage error = alice.waitFor(m -> m.hasNotification()
+                && m.getNotification().hasUserDoesNotExist());
+        assertEquals("no-such-id", error.getNotification().getUserDoesNotExist().getUser().getId());
+    }
+
+    @Test
+    void nonMemberCannotPostToChannel() throws Exception {
+        TestClient alice = registeredClient("alice");
+        TestClient bob = registeredClient("bob");
+        TestClient carol = registeredClient("carol");
+        String channel = uniqueName("#chan");
+        alice.join(channel);
+        bob.join(channel);
+
+        carol.send(ProtoUtil.createChatMessage("", channel, true, "intruder", false));
+        carol.sync();
+        alice.send(ProtoUtil.createChatMessage("", channel, true, "member", false));
+
+        // the outgoing queue is first in first out, so the intruder message
+        // would have arrived first
+        assertEquals("member", bob.nextChatText());
+    }
+
+    @Test
+    void joiningTwiceDeliversMessagesOnce() throws Exception {
+        TestClient alice = registeredClient("alice");
+        TestClient bob = registeredClient("bob");
+        String channel = uniqueName("#chan");
+        alice.join(channel);
+        bob.join(channel);
+        bob.join(channel);
+
+        alice.send(ProtoUtil.createChatMessage("", channel, true, "once", false));
+        alice.send(ProtoUtil.createChatMessage("", channel, true, "end", false));
+
+        assertEquals("once", bob.nextChatText());
+        assertEquals("end", bob.nextChatText());
+    }
+
+    @Test
+    void simultaneousJoinsAreAllRecorded() throws Exception {
+        List<TestClient> joiners = new ArrayList<>();
+        for (int c = 0; c < 8; c++) {
+            joiners.add(registeredClient("joiner"));
+        }
+
+        for (int i = 0; i < 30; i++) {
+            String channel = uniqueName("#race");
+            CountDownLatch start = new CountDownLatch(1);
+            List<Thread> threads = new ArrayList<>();
+            for (TestClient joiner : joiners) {
+                threads.add(new Thread(() -> awaitThenSend(start, joiner,
+                        ProtoUtil.createChannelJoinRequest(channel))));
+            }
+            threads.forEach(Thread::start);
+            start.countDown();
+            for (Thread thread : threads) {
+                thread.join();
+            }
+            for (TestClient joiner : joiners) {
+                joiner.sync();
+            }
+
+            TestClient sender = joiners.get(0);
+            sender.send(ProtoUtil.createChatMessage("", channel, true, "message " + i, false));
+            for (TestClient receiver : joiners.subList(1, joiners.size())) {
+                assertEquals("message " + i, receiver.nextChatText(),
+                        receiver.name + " missing from " + channel);
+            }
+        }
+    }
+
+    @Test
+    void concurrentChannelActivityKeepsClientsWorking() throws Exception {
+        int clientCount = 6;
+        int rounds = 300;
+        String channelPrefix = uniqueName("#stress");
+        List<TestClient> stressClients = new ArrayList<>();
+        for (int c = 0; c < clientCount; c++) {
+            stressClients.add(registeredClient("stress"));
+        }
+
+        List<Thread> threads = new ArrayList<>();
+        for (TestClient client : stressClients) {
+            threads.add(new Thread(() -> {
+                for (int r = 0; r < rounds; r++) {
+                    String channel = channelPrefix + (r % 3);
+                    client.send(ProtoUtil.createChannelJoinRequest(channel));
+                    client.send(ProtoUtil.createChatMessage("", channel, true, "spam " + r, false));
+                    client.send(ProtoUtil.createChannelPartNotification(channel, client.id));
+                }
+            }));
+        }
+        threads.forEach(Thread::start);
+        for (Thread thread : threads) {
+            thread.join();
+        }
+
+        // A reply proves the server thread for that client is still alive
+        for (TestClient client : stressClients) {
+            client.sync();
+        }
+    }
+
+    private static void awaitThenSend(CountDownLatch start, TestClient client, PortoChatMessage message) {
+        try {
+            start.await();
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            return;
+        }
+        client.send(message);
+    }
+
+    private static String uniqueName(String prefix) {
+        return prefix + nameCounter.incrementAndGet();
+    }
+
+    private TestClient client() throws IOException {
+        TestClient client = new TestClient(port);
+        clients.add(client);
+        return client;
+    }
+
+    private TestClient registeredClient(String namePrefix) throws Exception {
+        TestClient client = client();
+        client.register(uniqueName(namePrefix));
+        return client;
+    }
+
+    /**
+     * Minimal client that records every message the server sends it
+     */
+    private static class TestClient {
+        private final ConnectionHandler connection = new ConnectionHandler("TestClient");
+        private final BlockingQueue<PortoChatMessage> inbox = new LinkedBlockingQueue<>();
+        private String name;
+        private String id;
+
+        TestClient(int port) throws IOException {
+            connection.addListener(event -> {
+                if (event.getData() instanceof ProtoMessage protoMessage
+                        && protoMessage.getMessage() != null) {
+                    inbox.add(protoMessage.getMessage());
+                }
+            });
+            connection.connect("127.0.0.1", port);
+        }
+
+        void send(PortoChatMessage message) {
+            connection.writeData(new ProtoMessage(message));
+        }
+
+        void register(String userName) throws InterruptedException {
+            send(ProtoUtil.createSetUserNameRequest(userName));
+            PortoChatMessage nameSet = waitFor(m -> m.hasNotification()
+                    && m.getNotification().hasUserNameSet());
+            name = userName;
+            id = nameSet.getNotification().getUserNameSet().getId();
+        }
+
+        void join(String channel) throws InterruptedException {
+            send(ProtoUtil.createChannelJoinRequest(channel));
+            sync();
+        }
+
+        /**
+         * Waits until the server has handled everything sent so far
+         */
+        void sync() throws InterruptedException {
+            send(ProtoUtil.createChannelListRequest());
+            waitFor(PortoChatMessage::hasChannelList);
+        }
+
+        String nextChatText() throws InterruptedException {
+            return waitFor(PortoChatMessage::hasChatMessage).getChatMessage().getMessage();
+        }
+
+        /**
+         * Returns the next message matching the condition, skipping others
+         */
+        PortoChatMessage waitFor(Predicate<PortoChatMessage> condition) throws InterruptedException {
+            long end = System.currentTimeMillis() + TIMEOUT_MILLIS;
+            long remaining;
+            while ((remaining = end - System.currentTimeMillis()) > 0) {
+                PortoChatMessage message = inbox.poll(remaining, TimeUnit.MILLISECONDS);
+                if (message != null && condition.test(message)) {
+                    return message;
+                }
+            }
+            return fail("Timed out waiting for a message from the server");
+        }
+
+        void close() {
+            connection.disconnect();
+        }
+    }
+}

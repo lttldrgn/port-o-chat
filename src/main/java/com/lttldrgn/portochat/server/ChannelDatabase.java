@@ -1,6 +1,6 @@
 /*
  *  This file is a part of port-o-chat.
- * 
+ *
  *  port-o-chat is free software: you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License as published by
  *  the Free Software Foundation, either version 3 of the License, or
@@ -18,17 +18,20 @@ package com.lttldrgn.portochat.server;
 
 import java.net.Socket;
 import java.util.ArrayList;
-import java.util.Iterator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import com.lttldrgn.portochat.common.User;
 
 /**
  * This class handles the channel database.
- * 
+ *
+ * Every client socket has its own thread calling in here, so all access to
+ * the maps and the lists inside them is synchronized on this instance. Lists
+ * returned to callers are copies.
+ *
  * @author Mike
  */
 public class ChannelDatabase {
@@ -36,23 +39,21 @@ public class ChannelDatabase {
     private static final Logger logger = Logger.getLogger(ChannelDatabase.class.getName());
     private static ChannelDatabase instance = null;
     /** Map of Channel names to list of users */
-    private ConcurrentHashMap<String, ArrayList<User>> channelMap = null;
+    private final Map<String, ArrayList<User>> channelMap = new HashMap<>();
     /** Map of User to Channels they are in */
-    private ConcurrentHashMap<User, ArrayList<String>> userChannelMap = null;
+    private final Map<User, ArrayList<String>> userChannelMap = new HashMap<>();
     private UserDatabase userDatabase = null;
 
     /**
      * Private constructor
      */
     private ChannelDatabase() {
-        channelMap = new ConcurrentHashMap<>();
-        userChannelMap = new ConcurrentHashMap<>();
         userDatabase = UserDatabase.getInstance();
     }
 
     /**
      * Method to get the instance of this singleton.
-     * 
+     *
      * @return ProtocolHandler
      */
     public static synchronized ChannelDatabase getInstance() {
@@ -63,26 +64,40 @@ public class ChannelDatabase {
     }
 
     /**
-     * Adds a user to a channel
-     * 
+     * Adds a user to a channel, creating the channel if needed
+     *
      * @param channel
      * @param user
+     *
+     * @return true if the channel was created by this call
      */
-    public void addUserToChannel(String channel, User user) {
+    public synchronized boolean addUserToChannel(String channel, User user) {
+        boolean created = !channelMap.containsKey(channel);
         ArrayList<User> userList = channelMap.computeIfAbsent(channel, k -> new ArrayList<>());
-        userList.add(user);
-        
+        if (!userList.contains(user)) {
+            userList.add(user);
+        }
+
         ArrayList<String> userChannelList = userChannelMap.computeIfAbsent(user, k -> new ArrayList<>());
-        userChannelList.add(channel);
+        if (!userChannelList.contains(channel)) {
+            userChannelList.add(channel);
+        }
+
+        return created;
     }
 
     /**
-     * Removes a user from a channel
-     * 
+     * Removes a user from a channel. The channel is removed when its last
+     * user leaves.
+     *
      * @param channel
      * @param user
+     *
+     * @return true if the channel was removed by this call
      */
-    public void removeUserFromChannel(String channel, User user) {
+    public synchronized boolean removeUserFromChannel(String channel, User user) {
+        boolean channelRemoved = false;
+
         ArrayList<User> userList = channelMap.get(channel);
         if (userList != null) {
             userList.remove(user);
@@ -90,10 +105,10 @@ public class ChannelDatabase {
             if (userList.isEmpty()) {
                 // Remove from map
                 channelMap.remove(channel);
+                channelRemoved = true;
             }
         } else {
-            // Shouldn't happen
-            logger.log(Level.SEVERE, "Unable to remove {0} from {1}'s user list",
+            logger.log(Level.INFO, "Unable to remove {0} from {1}, channel doesn't exist",
                     new Object[]{user, channel});
         }
 
@@ -101,86 +116,37 @@ public class ChannelDatabase {
         ArrayList<String> userChannelList = userChannelMap.get(user);
         if (userChannelList != null) {
             userChannelList.remove(channel);
-            
+
             if (userChannelList.isEmpty()) {
                 // Remove from map
                 userChannelMap.remove(user);
             }
-        } else {
-            // Shouldn't happen
-            logger.log(Level.SEVERE, "Unable to remove {0} from {1}'s channel list",
-                    new Object[]{channel, user});
         }
+
+        return channelRemoved;
     }
 
     /**
-     * Rename a user in all his channels
-     * 
-     * @param oldUserName
-     * @param newUserName 
-     */
-    public void renameUser(String oldUserName, String newUserName) {
-        for (Map.Entry<User, ArrayList<String>> entry : userChannelMap.entrySet()) {
-            User user = entry.getKey();
-            if (user.getName().equals(oldUserName)) {
-                // Get list of channels
-                ArrayList<String> channelList = entry.getValue();
-                
-                if (channelList != null) {
-                    for (String channel : channelList) {
-                        ArrayList<User> userList = channelMap.get(channel);
-                        if (userList != null) {
-                            Iterator<User> iter = userList.iterator();
-                            while (iter.hasNext()) {
-                                if ((iter.next()).equals(user)) {
-                                    user.setName(newUserName);
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                }
-                
-                // Set new user name
-                user.setName(newUserName);
-                break;
-            }
-        }        
-    }
-    
-    /**
      * Returns true if the user is in a channel
-     * 
+     *
      * @param channel
      * @param user
-     * 
+     *
      * @return true if the user is in the channel
      */
-    public boolean isUserInChannel(String channel, User user) {
-        boolean exists = false;
-        
+    public synchronized boolean isUserInChannel(String channel, User user) {
         ArrayList<User> userList = channelMap.get(channel);
-        if (userList != null) {
-            Iterator<User> iter = userList.iterator();
-            while (iter.hasNext()) {
-                if (iter.next().equals(user)) {
-                    exists = true;
-                    break;
-                }
-            }
-        }
-        
-        return exists;
+        return (userList != null && userList.contains(user));
     }
-    
+
     /**
      * Returns all the channels a user is in.
-     * 
+     *
      * @param user
-     * 
+     *
      * @return a List containing the user's channels
      */
-    public List<String> getUserChannels(User user) {
+    public synchronized List<String> getUserChannels(User user) {
         List<String> channelList = userChannelMap.get(user);
         List<String> returnList = new ArrayList<>();
         if (channelList != null) {
@@ -188,83 +154,84 @@ public class ChannelDatabase {
         }
         return returnList;
     }
-    
+
     /**
      * Removes the user from all channels they're in
-     * 
+     *
      * @param user
+     *
+     * @return the channels that were removed because the user was the last
+     *          one in them
      */
-    public void removeUserFromAllChannels(User user) {
-        for (String channel : channelMap.keySet()) {
-            if (isUserInChannel(channel, user)) {
-                removeUserFromChannel(channel, user);
+    public synchronized List<String> removeUserFromAllChannels(User user) {
+        List<String> removedChannels = new ArrayList<>();
+        for (String channel : getUserChannels(user)) {
+            if (removeUserFromChannel(channel, user)) {
+                removedChannels.add(channel);
             }
         }
+        return removedChannels;
     }
-    
+
     /**
      * Returns true if the channel exists
-     * 
+     *
      * @param channel
-     * 
+     *
      * @return true if the channel exists
      */
-    public boolean channelExists(String channel) {
+    public synchronized boolean channelExists(String channel) {
         return channelMap.containsKey(channel);
     }
-    
+
     /**
      * Returns the users in a channel
-     * 
+     *
      * @param channel
-     * 
-     * @return a List containing the users in the channel
+     *
+     * @return a List containing the users in the channel, empty if the
+     *          channel doesn't exist
      */
-    public List<User> getUsersInChannel(String channel) {
-        return channelMap.get(channel);
+    public synchronized List<User> getUsersInChannel(String channel) {
+        List<User> userList = channelMap.get(channel);
+        return (userList != null ? new ArrayList<>(userList) : new ArrayList<>());
     }
-    
+
     /**
      * @return a List containing all the channels
      */
-    public List<String> getListOfChannels() {
+    public synchronized List<String> getListOfChannels() {
         return new ArrayList<>(channelMap.keySet());
     }
 
     /**
      * Gets the sockets of the users in a channel
-     * 
+     *
      * @param channel
      * @param filterUser Used to filter out a user you don't want in the list
      *        (e.g. the client)
-     * 
-     * @return a List containing all the user's sockets
+     *
+     * @return a List containing all the user's sockets, empty if the channel
+     *          doesn't exist
      */
-    public List<Socket> getSocketsOfUsersInChannel(String channel, User filterUser) {
-        ArrayList<Socket> userSocketList = null;
+    public synchronized List<Socket> getSocketsOfUsersInChannel(String channel, User filterUser) {
+        ArrayList<Socket> userSocketList = new ArrayList<>();
         ArrayList<User> userList = channelMap.get(channel);
         if (userList != null) {
             ArrayList<User> copyOfUserList = new ArrayList<>(userList);
 
             if (filterUser != null) {
                 // Remove the sender's name
-                Iterator<User> iter = copyOfUserList.iterator();
-                while (iter.hasNext()) {
-                    if (iter.next().equals(filterUser)) {
-                        iter.remove();
-                        break;
-                    }
-                }
+                copyOfUserList.remove(filterUser);
             }
 
             // List of sockets for each user in the channel
             userSocketList =
                     (ArrayList<Socket>) userDatabase.getSocketListByUsers(copyOfUserList);
         } else {
-            // Shouldn't happen
-            logger.log(Level.SEVERE,
-                    "User '{0}' was unable to send message to channel named {1} beacuse it doesn't exist!",
-                    new Object[]{filterUser, channel});
+            // Can happen when the other users leave at the same time, e.g.
+            // while notifying them that filterUser left
+            logger.log(Level.FINE, "Channel {0} no longer exists", channel);
         }
         return userSocketList;
     }
