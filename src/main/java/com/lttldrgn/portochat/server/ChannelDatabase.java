@@ -36,9 +36,9 @@ public class ChannelDatabase {
     private static final Logger logger = Logger.getLogger(ChannelDatabase.class.getName());
     private static ChannelDatabase instance = null;
     /** Map of Channel names to list of users */
-    private Map<String, ArrayList<User>> channelMap = null;
+    private ConcurrentHashMap<String, ArrayList<User>> channelMap = null;
     /** Map of User to Channels they are in */
-    private Map<User, ArrayList<String>> userChannelMap = null;   
+    private ConcurrentHashMap<User, ArrayList<String>> userChannelMap = null;
     private UserDatabase userDatabase = null;
 
     /**
@@ -69,14 +69,10 @@ public class ChannelDatabase {
      * @param user
      */
     public void addUserToChannel(String channel, User user) {
-        ArrayList<User> userList = channelMap.computeIfAbsent(channel, k -> {
-            return new ArrayList<>();
-        });
+        ArrayList<User> userList = channelMap.computeIfAbsent(channel, k -> new ArrayList<>());
         userList.add(user);
         
-        ArrayList<String> userChannelList = userChannelMap.computeIfAbsent(user, k -> {
-            return new ArrayList<>();
-        });
+        ArrayList<String> userChannelList = userChannelMap.computeIfAbsent(user, k -> new ArrayList<>());
         userChannelList.add(channel);
     }
 
@@ -124,19 +120,22 @@ public class ChannelDatabase {
      * @param newUserName 
      */
     public void renameUser(String oldUserName, String newUserName) {
-        for (User user : userChannelMap.keySet()) {
+        for (Map.Entry<User, ArrayList<String>> entry : userChannelMap.entrySet()) {
+            User user = entry.getKey();
             if (user.getName().equals(oldUserName)) {
                 // Get list of channels
-                ArrayList<String> channelList = userChannelMap.get(user);
+                ArrayList<String> channelList = entry.getValue();
                 
-                for (String channel : channelList) {
-                    ArrayList<User> userList = channelMap.get(channel);
-                    if (userList != null) {
-                        Iterator iter = userList.iterator();
-                        while (iter.hasNext()) {
-                            if (((User) iter.next()).equals(user)) {
-                                user.setName(newUserName);
-                                break;
+                if (channelList != null) {
+                    for (String channel : channelList) {
+                        ArrayList<User> userList = channelMap.get(channel);
+                        if (userList != null) {
+                            Iterator<User> iter = userList.iterator();
+                            while (iter.hasNext()) {
+                                if ((iter.next()).equals(user)) {
+                                    user.setName(newUserName);
+                                    break;
+                                }
                             }
                         }
                     }
@@ -162,9 +161,9 @@ public class ChannelDatabase {
         
         ArrayList<User> userList = channelMap.get(channel);
         if (userList != null) {
-            Iterator iter = userList.iterator();
+            Iterator<User> iter = userList.iterator();
             while (iter.hasNext()) {
-                if (((User) iter.next()).equals(user)) {
+                if (iter.next().equals(user)) {
                     exists = true;
                     break;
                 }
@@ -249,9 +248,9 @@ public class ChannelDatabase {
 
             if (filterUser != null) {
                 // Remove the sender's name
-                Iterator iter = copyOfUserList.iterator();
+                Iterator<User> iter = copyOfUserList.iterator();
                 while (iter.hasNext()) {
-                    if (((User) iter.next()).equals(filterUser)) {
+                    if (iter.next().equals(filterUser)) {
                         iter.remove();
                         break;
                     }

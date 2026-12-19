@@ -147,9 +147,9 @@ public class ButtonTabComponent extends JPanel {
             return pane.indexOfTabComponent(ButtonTabComponent.this);
         }
 
-        //we don't want to update UI for this button
         @Override
         public void updateUI() {
+            //we don't want to update UI for this button
         }
 
         //paint the cross
@@ -173,12 +173,11 @@ public class ButtonTabComponent extends JPanel {
         }
     }
 
-    private final static MouseListener buttonMouseListener = new MouseAdapter() {
+    private static final MouseListener buttonMouseListener = new MouseAdapter() {
         @Override
         public void mouseEntered(MouseEvent e) {
             Component component = e.getComponent();
-            if (component instanceof AbstractButton) {
-                AbstractButton button = (AbstractButton) component;
+            if (component instanceof AbstractButton button) {
                 button.setBorderPainted(true);
             }
         }
@@ -186,8 +185,7 @@ public class ButtonTabComponent extends JPanel {
         @Override
         public void mouseExited(MouseEvent e) {
             Component component = e.getComponent();
-            if (component instanceof AbstractButton) {
-                AbstractButton button = (AbstractButton) component;
+            if (component instanceof AbstractButton button) {
                 button.setBorderPainted(false);
             }
         }

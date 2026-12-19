@@ -30,7 +30,7 @@ import com.lttldrgn.portochat.common.network.handler.ChatHandler;
  * @author Brandon
  */
 public class ServerConnectionHandler extends ConnectionHandler {
-    private final static Logger logger = Logger.getLogger(ServerConnectionHandler.class.getName());
+    private static final Logger logger = Logger.getLogger(ServerConnectionHandler.class.getName());
     private ServerSocket serverSocket = null;
     private AcceptThread acceptThread = null;
     private volatile boolean listening = false;

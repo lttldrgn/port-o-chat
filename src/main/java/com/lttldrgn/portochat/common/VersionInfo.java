@@ -51,9 +51,7 @@ public class VersionInfo {
         BufferedReader reader = new BufferedReader(
                 new InputStreamReader(urlConnection.getInputStream()));
 
-        String currentVersion = reader.readLine();
-
-        return currentVersion;
+        return reader.readLine();
     }
     
     /**
@@ -67,7 +65,7 @@ public class VersionInfo {
         return CURRENT_VERSION.equals(getLatestVersion());
     }
     
-    public static void main(String args[]) {
+    public static void main(String[] args) {
         try {
             System.out.println(getLatestVersion());
         } catch (IOException ex) {
