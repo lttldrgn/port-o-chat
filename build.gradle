@@ -8,7 +8,7 @@ buildscript {
 }
 plugins {
     id 'application'
-    id "com.google.protobuf" version "0.9.6"
+    id "com.google.protobuf" version "0.10.1"
 }
 
 version = '1.0'
@@ -27,9 +27,9 @@ repositories {
     mavenCentral()
 }
 dependencies {
-    implementation 'com.google.protobuf:protobuf-java:3.25.8'
+    implementation 'com.google.protobuf:protobuf-java:4.37.1'
 
-    testImplementation platform('org.junit:junit-bom:5.10.2')
+    testImplementation platform('org.junit:junit-bom:6.1.3')
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
@@ -42,7 +42,7 @@ protobuf {
     // Configure the protoc executable
     protoc {
         // Download from repositories
-        artifact = 'com.google.protobuf:protoc:3.25.8'
+        artifact = 'com.google.protobuf:protoc:4.37.1'
     }
 }
 
@@ -53,6 +53,9 @@ task fullJar(type: Jar) {
             'Main-Class': rootProject.ext.mainClassName
     }
     archiveBaseName = 'Port-O-Chat'
+    // Without a classifier the name differs from the plain jar only by case,
+    // so on case-insensitive file systems it overwrites build/libs/port-o-chat-1.0.jar
+    archiveClassifier = 'all'
     from { configurations.runtimeClasspath.collect { it.isDirectory() ? it : zipTree(it) }
     } {
 //        exclude ""
@@ -60,7 +63,7 @@ task fullJar(type: Jar) {
     with jar
 }
 
-task deploy(type: Copy, dependsOn:'build') {
+task deploy(type: Copy, dependsOn: ['build', 'fullJar']) {
     from 'src/logging.properties'
     from 'scripts'
     from 'build/libs/'
@@ -88,4 +91,4 @@ allprojects {
   tasks.withType(JavaCompile) {
     options.compilerArgs << "-Xlint:unchecked" << "-Xlint:deprecation"
   }
-}
+}

@@ -16,8 +16,8 @@
  */
 package com.lttldrgn.portochat.common;
 
-import java.text.SimpleDateFormat;
-import java.util.Date;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 
 /**
  *
@@ -30,8 +30,8 @@ public class Util {
     public static final int MASK_3_BIT = 0x7;
     public static final int MASK_4_BIT = 0xF;
     public static final int MASK_8_BIT = 0xFF;
-    private static final SimpleDateFormat formatDate =
-            new SimpleDateFormat("MMM-dd hh:mm.ssa");
+    private static final DateTimeFormatter TIMESTAMP_FORMAT =
+            DateTimeFormatter.ofPattern("MMM-dd hh:mm.ssa");
 
     private Util() {
         // hide default constructor for utility class
@@ -45,8 +45,7 @@ public class Util {
     }
 
     public static String getTimestamp() {
-        Date currentDate = new Date();
-        return formatDate.format(currentDate);
+        return LocalDateTime.now().format(TIMESTAMP_FORMAT);
     }
 
     public static String byteArrayToHexString(byte[] data) {
