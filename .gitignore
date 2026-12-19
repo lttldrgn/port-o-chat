@@ -1,3 +1,4 @@
+*.swp
 /nbproject/private/
 /build/
 /dist/

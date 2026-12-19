@@ -120,6 +120,7 @@ message UserDoesNotExist {
 
 message UserNameSet {
     string name = 1;
+    string id = 2;
 }
 
 message Ping {

@@ -54,6 +54,7 @@ public class ServerConnection {
     private ConnectionHandler socket = null;
     private ClientHandler clientHandler = null;
     private String username = null;
+    private String userId = null;
     private EncryptionManager encryptionManager = null;
 
     public ServerConnection() {
@@ -116,8 +117,10 @@ public class ServerConnection {
      * @param message Message being sent
      */
     public void sendMessage(String recipientId, boolean isChannel, boolean action, String message) {
-        // TODO use a real ID instead of the username
-        ProtoMessage chatMessage = new ProtoMessage(ProtoUtil.createChatMessage(username, recipientId, isChannel, message, action));
+        // id is unknown until the server confirms the user name; the server
+        // fills in the sender either way
+        String senderId = (userId != null ? userId : "");
+        ProtoMessage chatMessage = new ProtoMessage(ProtoUtil.createChatMessage(senderId, recipientId, isChannel, message, action));
         socket.writeData(chatMessage);
     }
 
@@ -229,8 +232,7 @@ public class ServerConnection {
 
         private void handleChatMessage(ChatMessage message) {
             String channel = message.getIsChannel() ? message.getDestinationId() : null;
-            // TODO once sender ID is being used, look up by ID instead of name
-            User sender = ServerDataStorage.getInstance().getUserByName(message.getSenderId());
+            User sender = ServerDataStorage.getInstance().getUserById(message.getSenderId());
             if (sender != null) {
                 for (ServerDataListener listener : listeners) {
                     listener.receiveChatMessage(sender,
@@ -281,11 +283,18 @@ public class ServerConnection {
                     break;
                 case USERDOESNOTEXIST:
                     User nonExistent = ProtoUtil.convertToUser(notification.getUserDoesNotExist().getUser());
+                    String missingName = nonExistent.getName();
+                    if (missingName.isEmpty()) {
+                        // server only knows the id, so look up the name locally
+                        User known = ServerDataStorage.getInstance().getUserById(nonExistent.getId());
+                        missingName = (known != null ? known.getName() : nonExistent.getId());
+                    }
                     for (ServerDataListener listener : listeners) {
-                        listener.userDoesNotExist(nonExistent.getName());
+                        listener.userDoesNotExist(missingName);
                     }
                     break;
                 case USERNAMESET:
+                    userId = notification.getUserNameSet().getId();
                     for (ServerDataListener listener : listeners) {
                         listener.handleServerConnection(notification.getUserNameSet().getName(), true);
                     }
