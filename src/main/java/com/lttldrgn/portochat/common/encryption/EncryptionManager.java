@@ -172,6 +172,10 @@ public class EncryptionManager {
             while (remainingBytes > 0) {
                 EncryptedData encryptedData = new EncryptedData();
                 encryptedData.setData(encryptedBytes);
+                if (encryptedData.getParsedLength() <= 0) {
+                    logger.log(Level.WARNING, "Unable to parse encrypted data");
+                    return new byte[0];
+                }
 
                 // Get the remaining bytes to be decoded
                 remainingBytes -= encryptedData.getParsedLength();
@@ -412,14 +416,24 @@ public class EncryptionManager {
             DataInputStream dis = new DataInputStream(
                     new ByteArrayInputStream(data));
 
+            // the lengths come from the network, so check them before
+            // allocating. parsedLength stays -1 if anything is wrong.
             try {
                 int ivBytesLength = dis.readInt();
+                if (ivBytesLength < 0 || ivBytesLength > dis.available()) {
+                    logger.log(Level.WARNING, "Invalid IV length: {0}", ivBytesLength);
+                    return;
+                }
                 ivBytes = new byte[ivBytesLength];
-                dis.read(ivBytes);
+                dis.readFully(ivBytes);
                 int encodedDataLength = dis.readInt();
+                if (encodedDataLength < 0 || encodedDataLength > dis.available()) {
+                    logger.log(Level.WARNING, "Invalid encrypted data length: {0}", encodedDataLength);
+                    return;
+                }
                 encodedData = new byte[encodedDataLength];
-                dis.read(encodedData);
-                parsedLength = 4/*ivBytesLength*/ + ivBytesLength + 
+                dis.readFully(encodedData);
+                parsedLength = 4/*ivBytesLength*/ + ivBytesLength +
                         4/*encodedDataLength*/ + encodedDataLength;
             } catch (IOException ex) {
                 logger.log(Level.SEVERE, "Unable to set data from EncryptedData", ex);

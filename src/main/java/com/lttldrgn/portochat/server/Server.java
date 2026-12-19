@@ -18,12 +18,14 @@ package com.lttldrgn.portochat.server;
 
 import java.io.IOException;
 import java.net.Socket;
+import java.security.PublicKey;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Timer;
 import java.util.TimerTask;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import javax.crypto.SecretKey;
 import com.lttldrgn.portochat.common.User;
 import com.lttldrgn.portochat.common.Util;
 import com.lttldrgn.portochat.common.encryption.EncryptionManager;
@@ -273,17 +275,27 @@ public class Server {
 
     private void handleSetUserPublicKey(User user, Request request, Socket socket) {
 
-        user.setSecretKey(encryptionManager.generateServerSecretKey());
-        user.setClientPublicKey(encryptionManager.getClientPublicKey(request.getByteData().toByteArray()));
+        PublicKey clientPublicKey = encryptionManager.getClientPublicKey(request.getByteData().toByteArray());
+        if (clientPublicKey == null) {
+            logger.log(Level.WARNING, "Ignoring invalid public key from {0}", user);
+            return;
+        }
+        SecretKey secretKey = encryptionManager.generateServerSecretKey();
         if (logger.isLoggable(Level.FINEST)) {
             logger.log(Level.FINEST, "public: {0}",
-                    Util.byteArrayToHexString(user.getClientPublicKey().getEncoded()));
+                    Util.byteArrayToHexString(clientPublicKey.getEncoded()));
         }
 
         // Encode the private key using the client's public key
         byte[] encodedEncryptedSecretKey
                 = encryptionManager.encryptSecretKeyWithPublicKey(
-                        user.getSecretKey(), user.getClientPublicKey());
+                        secretKey, clientPublicKey);
+        if (encodedEncryptedSecretKey == null) {
+            logger.log(Level.WARNING, "Unable to encrypt secret key for {0}", user);
+            return;
+        }
+        user.setSecretKey(secretKey);
+        user.setClientPublicKey(clientPublicKey);
         ProtoMessage protoMessage = new ProtoMessage(ProtoUtil.createSetServerSharedKey(encodedEncryptedSecretKey));
         connection.writeData(socket, protoMessage);
     }

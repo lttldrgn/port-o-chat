@@ -21,9 +21,12 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
 import java.io.IOException;
 import java.net.ServerSocket;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -38,6 +41,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import com.lttldrgn.portochat.common.User;
 import com.lttldrgn.portochat.common.network.ConnectionHandler;
+import com.lttldrgn.portochat.common.protocol.DefaultData;
 import com.lttldrgn.portochat.common.protocol.ProtoMessage;
 import com.lttldrgn.portochat.common.protocol.ProtoUtil;
 import com.lttldrgn.portochat.proto.Portochat.PortoChatMessage;
@@ -282,6 +286,69 @@ class ServerIntegrationTest {
                 .anyMatch(user -> user.getId().equals(active.id)), "active user missing");
     }
 
+    @Test
+    void emptyFrameIsIgnored() throws Exception {
+        TestClient alice = registeredClient("alice");
+        TestClient bob = registeredClient("bob");
+
+        alice.sendRawFrame(new byte[0]);
+        alice.sync();
+        alice.send(ProtoUtil.createChatMessage("", bob.id, false, "after empty", false));
+
+        assertEquals("after empty", bob.nextChatText());
+    }
+
+    @Test
+    void garbageProtobufIsIgnored() throws Exception {
+        TestClient alice = registeredClient("alice");
+        byte[] garbage = new byte[10];
+        Arrays.fill(garbage, (byte) 0xFF);
+
+        alice.sendRawFrame(protoFrame(garbage.length, garbage));
+
+        alice.sync();
+    }
+
+    @Test
+    void invalidProtoMessageLengthsAreIgnored() throws Exception {
+        TestClient alice = registeredClient("alice");
+        byte[] body = {1, 2, 3};
+
+        alice.sendRawFrame(protoFrame(-5, body));
+        alice.sendRawFrame(protoFrame(Integer.MAX_VALUE, body));
+
+        alice.sync();
+    }
+
+    @Test
+    void invalidPublicKeyIsIgnored() throws Exception {
+        TestClient unnamed = client();
+
+        unnamed.send(ProtoUtil.createSetPublicKey(new byte[]{1, 2, 3}));
+        unnamed.sync();
+
+        unnamed.register(uniqueName("keyless"));
+        assertFalse(unnamed.id.isEmpty());
+    }
+
+    /**
+     * Builds a frame holding an unencrypted ProtoMessage with the given body
+     *
+     * @param bodyLength Body length to write, which doesn't have to be right
+     * @param body The body bytes
+     */
+    private static byte[] protoFrame(int bodyLength, byte[] body) throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        DataOutputStream out = new DataOutputStream(bytes);
+        out.writeByte(0); // not encrypted
+        out.writeByte(0); // ProtoMessage type
+        out.writeInt(DefaultData.HEADER_LENGTH + 4 + body.length);
+        out.writeLong(0); // time
+        out.writeInt(bodyLength);
+        out.write(body);
+        return bytes.toByteArray();
+    }
+
     private static void awaitThenSend(CountDownLatch start, TestClient client, PortoChatMessage message) {
         try {
             start.await();
@@ -329,6 +396,19 @@ class ServerIntegrationTest {
 
         void send(PortoChatMessage message) {
             connection.writeData(new ProtoMessage(message));
+        }
+
+        /**
+         * Writes a frame straight to the socket, bypassing the handlers.
+         * Syncs first so nothing queued is written at the same time.
+         */
+        void sendRawFrame(byte[] frame) throws IOException, InterruptedException {
+            sync();
+            DataOutputStream out = new DataOutputStream(
+                    connection.getClientSocket().getOutputStream());
+            out.writeShort(frame.length);
+            out.write(frame);
+            out.flush();
         }
 
         void register(String userName) throws InterruptedException {

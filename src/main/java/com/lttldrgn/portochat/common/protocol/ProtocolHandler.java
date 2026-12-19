@@ -52,10 +52,12 @@ public class ProtocolHandler {
      * 
      * @return ProtocolHandler
      */
-    public static ProtocolHandler getInstance() {
+    public static synchronized ProtocolHandler getInstance() {
         if (instance == null) {
-            instance = new ProtocolHandler();
-            instance.initialize();
+            // initialize before publishing so no thread sees empty maps
+            ProtocolHandler handler = new ProtocolHandler();
+            handler.initialize();
+            instance = handler;
         }
 
         return instance;
@@ -100,6 +102,11 @@ public class ProtocolHandler {
 
                     DefaultData defaultData = (DefaultData)cons.newInstance();
                     defaultData.parse(dis);
+                    if (!defaultData.isValid()) {
+                        // the rest of the buffer can't be trusted either
+                        logger.log(Level.WARNING, "Dropping message that failed to parse");
+                        break;
+                    }
                     defaultDataList.add(defaultData);
                     int dataLength = defaultData.getLength();
                     index += dataLength;
