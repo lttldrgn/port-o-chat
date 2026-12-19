@@ -65,6 +65,8 @@ public class UserDatabase {
         if (!socketMap.containsKey(socket)) {
             User user = new User();
             user.setHost(socket.getInetAddress().getHostName());
+            // start the stale client timeout from when the connection is made
+            user.setLastSeen(System.currentTimeMillis());
             socketEncryptionMap.put(socket, false); // not encrypted initially
 
             socketMap.put(socket, user);
@@ -264,12 +266,16 @@ public class UserDatabase {
      * 
      * @param userList The user list
      * 
-     * @return List of sockets corresponding to the lists of users
+     * @return List of sockets corresponding to the lists of users. Users
+     *          without a registered socket are left out.
      */
     public List<Socket> getSocketListByUsers(List<User> userList) {
         List<Socket> socketList = new ArrayList<>();
         for (User user : userList) {
-            socketList.add(UserDatabase.this.getSocketForUser(user));
+            Socket socket = getSocketForUser(user);
+            if (socket != null) {
+                socketList.add(socket);
+            }
         }
         return socketList;
     }

@@ -72,7 +72,7 @@ public class Server {
             public void run() {
                 try {
                     pingAllClients();
-                    removeStaleClients();
+                    removeStaleClients(System.currentTimeMillis());
                 } catch (Exception e) {
                     // keep the timer alive, but don't hide the failure
                     logger.log(Level.SEVERE, "Error pinging clients", e);
@@ -353,10 +353,13 @@ public class Server {
         User user = ProtoUtil.convertToUser(userConnection.getUser());
         // Should be only getting disconnects here, but check anyway
         if (!userConnection.getConnected()) {
+            // Leave channels before removing the user, so channel messages
+            // never find a channel member that has no socket
+            List<String> removedChannels = channelDatabase.removeUserFromAllChannels(user);
             boolean registered = userDatabase.removeUser(user);
 
             // Notify of channels removed because this user was the last one in them
-            for (String channel : channelDatabase.removeUserFromAllChannels(user)) {
+            for (String channel : removedChannels) {
                 notifyChannelStatusChange(channel, false);
             }
 
@@ -456,17 +459,27 @@ public class Server {
         sendToAllSockets(userSocketList, pingMessage);
     }
     
-    private static final int CLIENT_TIMEOUT = 2 * CLIENT_POLL_INTERVAL_MILLIS;
-    private void removeStaleClients() {
-        long now = System.currentTimeMillis();
-        for (User user : userDatabase.getUserList()) {
-            if ((now - user.getLastSeen()) > CLIENT_TIMEOUT) {
+    /** Clients that miss this many pings in a row are disconnected */
+    static final long CLIENT_TIMEOUT_MILLIS = 3L * CLIENT_POLL_INTERVAL_MILLIS;
+
+    /**
+     * Closes the sockets of clients that haven't answered a ping within
+     * CLIENT_TIMEOUT_MILLIS, including connections that never set a name.
+     * Closing the socket makes its incoming thread report the disconnect,
+     * so the usual disconnect handling cleans up on that client's own thread.
+     *
+     * @param now The current time in milliseconds
+     */
+    void removeStaleClients(long now) {
+        for (Socket socket : userDatabase.getSocketList()) {
+            User user = userDatabase.getUserOfSocket(socket);
+            if (user != null && (now - user.getLastSeen()) > CLIENT_TIMEOUT_MILLIS) {
                 logger.log(Level.INFO, "{0} timed out", user);
-                // disconnect socket for user and remove
-                // TODO we can clean up manually or maybe try to send a message over that socket to make it error out?
-                Socket socket = userDatabase.getSocketForUser(user);
-//                socket.close();
-//                userDatabase.removeUser(user);
+                try {
+                    socket.close();
+                } catch (IOException ex) {
+                    logger.log(Level.INFO, "Error closing socket of timed out client", ex);
+                }
             }
         }
     }
