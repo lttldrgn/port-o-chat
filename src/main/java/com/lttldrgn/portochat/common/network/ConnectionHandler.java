@@ -23,6 +23,8 @@ import java.io.IOException;
 import java.net.Socket;
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.logging.Level;
@@ -53,7 +55,8 @@ public class ConnectionHandler {
     private List<NetListener> listeners = null;
     private LinkedBlockingQueue<NetData> writeQueue = null;
 
-    private IncomingThread incomingThread = null;
+    // A server has one task for each connected client
+    private final Set<IncomingTask> incomingTasks = ConcurrentHashMap.newKeySet();
     private OutgoingThread outgoingThread = null;
     protected UserDatabase userDatabase = null;
     private User serverUser = null;
@@ -108,8 +111,11 @@ public class ConnectionHandler {
      * @param socket The socket
      */
     protected void startProcessingThreads(Socket socket) {
-        incomingThread = new IncomingThread(socket);
-        incomingThread.start();
+        IncomingTask incomingTask = new IncomingTask(socket);
+        incomingTasks.add(incomingTask);
+        Thread.ofVirtual()
+                .name("Incoming " + socket.getRemoteSocketAddress())
+                .start(incomingTask);
 
         if (outgoingThread == null) {
             outgoingThread = new OutgoingThread();
@@ -199,7 +205,7 @@ public class ConnectionHandler {
      * Cleans up everything after socket is disconnected
      */
     protected synchronized void cleanup() {
-        incomingThread.shutdown();
+        incomingTasks.forEach(IncomingTask::shutdown);
         if (clientSocket != null) {
             try {
                 clientSocket.close();
@@ -231,18 +237,17 @@ public class ConnectionHandler {
     }
 
     /**
-     * This class is used to processIncoming incoming data.
+     * This class is used to processIncoming incoming data. Each connection
+     * runs one of these on its own virtual thread.
      */
-    private class IncomingThread extends Thread {
+    private class IncomingTask implements Runnable {
 
         private final Socket incomingSocket;
         private DataInputStream inputStream;
         private User user = null;
         private volatile boolean processingIncoming = true;
 
-        public IncomingThread(Socket incomingSocket) {
-            super("IncomingThread");
-
+        public IncomingTask(Socket incomingSocket) {
             this.incomingSocket = incomingSocket;
             user = userDatabase.getUserOfSocket(incomingSocket);
             try {
@@ -277,9 +282,21 @@ public class ConnectionHandler {
             return buffer;
         }
 
+        /**
+         * Stops this task. Closing the socket ends a read in progress.
+         */
         void shutdown() {
-            this.processingIncoming = false;
-            this.interrupt();
+            processingIncoming = false;
+            closeSocket();
+        }
+
+        private void closeSocket() {
+            try {
+                incomingSocket.close();
+            } catch (IOException ex) {
+                reportError(user, Level.INFO,
+                        "Error when closing socket", ex);
+            }
         }
 
         @Override
@@ -287,7 +304,9 @@ public class ConnectionHandler {
 
             byte[] buffer;
 
-            while (processingIncoming && (buffer = readMessage()) != null) {
+            // inputStream is null if the socket closed before this task was created
+            while (processingIncoming && inputStream != null
+                    && (buffer = readMessage()) != null) {
                 try {
                     processMessage(buffer);
                 } catch (RuntimeException ex) {
@@ -305,12 +324,8 @@ public class ConnectionHandler {
                 reportError(user, Level.SEVERE,
                         "Error sending user disconnect", ex);
             } finally {
-                try {
-                    incomingSocket.close();
-                } catch (IOException ex) {
-                    reportError(user, Level.INFO,
-                            "Error when closing socket", ex);
-                }
+                closeSocket();
+                incomingTasks.remove(this);
             }
         }
         
@@ -354,7 +369,7 @@ public class ConnectionHandler {
         }
 
         /**
-         * Sends a disconnect message for the user associated to this thread
+         * Sends a disconnect message for the user associated to this task
          * 
          */
         protected void sendUserDisconnect() {
@@ -450,7 +465,7 @@ public class ConnectionHandler {
                             reportError(user, Level.INFO,
                                 "Closing connection to server due to exception", ex);
                         } else {
-                            // just log and let the IncomingThread code
+                            // just log and let the IncomingTask code
                             // clean up the user information
                             reportError(user, Level.INFO,
                                 "Closing connection to client due to exception", ex);
