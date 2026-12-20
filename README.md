@@ -14,7 +14,7 @@ Because we could, and we were bored? It started as an experiment to see if we co
 Since then, this project has served as a platform for tinkering with code concepts such as networking, data serialization and encryption.
 
 ## Build Requirements
-* Required: JDK 17
+* Required: JDK 21 or higher
 
 ## Runtime Requirements
-* JRE 17 or higher
+* JRE 21 or higher
