@@ -19,6 +19,7 @@ package com.lttldrgn.portochat.common;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.net.URI;
 import java.net.URL;
 import java.net.URLConnection;
 import java.util.logging.Level;
@@ -45,7 +46,7 @@ public class VersionInfo {
      */
     public static String getLatestVersion() throws IOException {
 
-        URL portochatVersion = new URL("http://port-o-chat.googlecode.com/svn/wiki/latest_version.txt");
+        URL portochatVersion = URI.create("http://port-o-chat.googlecode.com/svn/wiki/latest_version.txt").toURL();
         URLConnection urlConnection = portochatVersion.openConnection();
 
         BufferedReader reader = new BufferedReader(

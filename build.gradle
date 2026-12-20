@@ -12,10 +12,6 @@ plugins {
 }
 
 version = '1.0'
-java {
-    sourceCompatibility = JavaVersion.VERSION_17
-    targetCompatibility = JavaVersion.VERSION_17
-}
 ext {
     mainClassName = "com.lttldrgn.portochat.client.ClientLauncher"
 }
@@ -89,6 +85,7 @@ task debugServer(type: JavaExec) {
 
 allprojects {
   tasks.withType(JavaCompile) {
+    options.release = 21
     options.compilerArgs << "-Xlint:unchecked" << "-Xlint:deprecation"
   }
 }

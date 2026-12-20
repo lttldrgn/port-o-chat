@@ -18,7 +18,7 @@ jobs:
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       # Also validates the Gradle wrapper checksum and caches Gradle downloads
       - uses: gradle/actions/setup-gradle@v6
