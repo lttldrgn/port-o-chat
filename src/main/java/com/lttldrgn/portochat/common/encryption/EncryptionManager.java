@@ -31,6 +31,7 @@ import java.security.PrivateKey;
 import java.security.PublicKey;
 import java.security.spec.InvalidKeySpecException;
 import java.security.spec.InvalidParameterSpecException;
+import java.security.spec.MGF1ParameterSpec;
 import java.security.spec.X509EncodedKeySpec;
 import java.util.logging.ConsoleHandler;
 import java.util.logging.Level;
@@ -41,7 +42,9 @@ import javax.crypto.IllegalBlockSizeException;
 import javax.crypto.KeyGenerator;
 import javax.crypto.NoSuchPaddingException;
 import javax.crypto.SecretKey;
-import javax.crypto.spec.IvParameterSpec;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.OAEPParameterSpec;
+import javax.crypto.spec.PSource;
 import javax.crypto.spec.SecretKeySpec;
 import com.lttldrgn.portochat.common.Util;
 
@@ -55,6 +58,14 @@ public class EncryptionManager {
 
     private static final Logger logger =
             Logger.getLogger(Logger.class.getName());
+    private static final String AES_TRANSFORMATION = "AES/GCM/NoPadding";
+    private static final int AES_KEY_BITS = 256;
+    private static final int GCM_TAG_BITS = 128;
+    private static final String RSA_TRANSFORMATION =
+            "RSA/ECB/OAEPWithSHA-256AndMGF1Padding";
+    // The JDK defaults MGF1 to SHA-1 for this transformation, so state SHA-256
+    private static final OAEPParameterSpec OAEP_PARAMETERS = new OAEPParameterSpec(
+            "SHA-256", "MGF1", MGF1ParameterSpec.SHA256, PSource.PSpecified.DEFAULT);
     private static EncryptionManager instance = null;
     private SecretKey serverSecretKey = null; // used for clients to store in
     private KeyPair clientKeyPair = null;
@@ -94,7 +105,7 @@ public class EncryptionManager {
         SecretKey secretKey = null;
         try {
             KeyGenerator keyGenerator = KeyGenerator.getInstance("AES");
-            keyGenerator.init(128); // 192 and 256 bits may not be available
+            keyGenerator.init(AES_KEY_BITS);
             secretKey = keyGenerator.generateKey();
         } catch (NoSuchAlgorithmException ex) {
             logger.log(Level.SEVERE, "Unable to generate server secret key!", ex);
@@ -118,17 +129,18 @@ public class EncryptionManager {
         }
 
         try {
-            Cipher cipher = Cipher.getInstance("AES/CBC/PKCS5Padding");
+            Cipher cipher = Cipher.getInstance(AES_TRANSFORMATION);
             cipher.init(Cipher.ENCRYPT_MODE, secretKey);
             byte[] encryptedByteArray = cipher.doFinal(data);
 
-            //TODO is this random?
-            IvParameterSpec iv =
+            // init without parameters generates a new random IV every time,
+            // which GCM needs because an IV must never repeat for a key
+            GCMParameterSpec parameters =
                     cipher.getParameters().
-                    getParameterSpec(IvParameterSpec.class);
+                    getParameterSpec(GCMParameterSpec.class);
 
             // Combine
-            byte[] ivBytes = iv.getIV();
+            byte[] ivBytes = parameters.getIV();
 
             EncryptedData encryptedData = new EncryptedData();
             encryptedData.setIvBytes(ivBytes);
@@ -150,11 +162,12 @@ public class EncryptionManager {
     }
 
     /**
-     * Decrypts the byte array
+     * Decrypts the byte array. Nothing is returned if any part of the data
+     * was tampered with or encrypted with another key.
      * 
      * @param secretKey Key to decode message
      * @param encryptedBytes The encrypted bytes to be decrypted
-     * @return The decrypted byte array (can be null if an error occurred)
+     * @return The decrypted byte array (empty if an error occurred)
      */
     public byte[] decrypt(SecretKey secretKey, byte[] encryptedBytes) {
         byte[] data = new byte[0];
@@ -184,9 +197,10 @@ public class EncryptionManager {
                         remainingEncryptedBytes, 0, remainingBytes);
                 encryptedBytes = remainingEncryptedBytes;
                 
-                IvParameterSpec iv = new IvParameterSpec(encryptedData.getIvBytes());
-                Cipher cipher = Cipher.getInstance("AES/CBC/PKCS5Padding");
-                cipher.init(Cipher.DECRYPT_MODE, secretKey, iv);
+                GCMParameterSpec parameters =
+                        new GCMParameterSpec(GCM_TAG_BITS, encryptedData.getIvBytes());
+                Cipher cipher = Cipher.getInstance(AES_TRANSFORMATION);
+                cipher.init(Cipher.DECRYPT_MODE, secretKey, parameters);
                 data = Util.concat(data, 
                         cipher.doFinal(encryptedData.getEncodedData()));                
             }
@@ -194,6 +208,7 @@ public class EncryptionManager {
         } catch (NoSuchAlgorithmException | NoSuchPaddingException | InvalidKeyException | 
                 InvalidAlgorithmParameterException | IllegalBlockSizeException | BadPaddingException ex) {
             logger.log(Level.SEVERE, "Unable to decrypt data", ex);
+            data = new byte[0];
         }
 
         if (logger.isLoggable(Level.FINEST)) {
@@ -335,12 +350,12 @@ public class EncryptionManager {
         byte[] encodedEncryptedSecretKey = null;
 
         try {
-            Cipher cipher = Cipher.getInstance("RSA");
-            cipher.init(Cipher.ENCRYPT_MODE, clientPublicKey);
+            Cipher cipher = Cipher.getInstance(RSA_TRANSFORMATION);
+            cipher.init(Cipher.ENCRYPT_MODE, clientPublicKey, OAEP_PARAMETERS);
             encodedEncryptedSecretKey =
                     cipher.doFinal(serverSecretKey.getEncoded());
         } catch (NoSuchAlgorithmException | NoSuchPaddingException | InvalidKeyException | 
-                IllegalBlockSizeException | BadPaddingException ex) {
+                InvalidAlgorithmParameterException | IllegalBlockSizeException | BadPaddingException ex) {
             logger.log(Level.SEVERE, "Unable to encrypt secret key with "
                     + "public key!", ex);
         }
@@ -362,8 +377,8 @@ public class EncryptionManager {
         SecretKey secretKey = null;
 
         try {
-            Cipher privateCipher = Cipher.getInstance("RSA");
-            privateCipher.init(Cipher.DECRYPT_MODE, getClientPrivateKey());
+            Cipher privateCipher = Cipher.getInstance(RSA_TRANSFORMATION);
+            privateCipher.init(Cipher.DECRYPT_MODE, getClientPrivateKey(), OAEP_PARAMETERS);
             if (logger.isLoggable(Level.FINEST)) {
                 logger.log(Level.FINEST, "encodedEncryptedSecretKey: {0}",
                         Util.byteArrayToHexString(encodedEncryptedSecretKey));
@@ -377,7 +392,7 @@ public class EncryptionManager {
             }
             secretKey = new SecretKeySpec(encodedSecretKey, "AES");
         } catch (NoSuchAlgorithmException | NoSuchPaddingException | InvalidKeyException | 
-                IllegalBlockSizeException | BadPaddingException ex) {
+                InvalidAlgorithmParameterException | IllegalBlockSizeException | BadPaddingException ex) {
             logger.log(Level.SEVERE, "Unable to decode secret key with "
                     + "private key!", ex);
         }
