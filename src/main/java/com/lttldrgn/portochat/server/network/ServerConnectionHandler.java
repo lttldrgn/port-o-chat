@@ -50,6 +50,8 @@ public class ServerConnectionHandler extends ConnectionHandler {
      */
     public boolean bind(int port) throws IOException {
         serverSocket = new ServerSocket(port);
+        // set before starting the thread so an immediate shutdown isn't undone
+        listening = true;
         acceptThread = new AcceptThread();
         acceptThread.start();
 
@@ -81,8 +83,6 @@ public class ServerConnectionHandler extends ConnectionHandler {
 
         @Override
         public void run() {
-            listening = true;
-
             while (listening) {
                 try {
                     Socket socket = serverSocket.accept();
@@ -95,6 +95,11 @@ public class ServerConnectionHandler extends ConnectionHandler {
                     userDatabase.addHandler(socket, chatHandler);
 
                     startProcessingThreads(socket);
+                    if (!listening) {
+                        // The server shut down while this client was being
+                        // accepted, so cleanup may have missed it
+                        disconnect();
+                    }
                 } catch (SocketException ex) {
                     logger.log(Level.INFO, "Server Socket closed", ex);
                 } catch (IOException ex) {
