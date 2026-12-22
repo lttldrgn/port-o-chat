@@ -137,8 +137,10 @@ public class ServerConnection {
     }
 
     public void partChannel(String channel) {
-        // TODO change username to ID
-        Portochat.PortoChatMessage notification = ProtoUtil.createChannelPartNotification(channel, username);
+        // id is unknown until the server confirms the user name; the server
+        // uses the connection's user either way
+        String senderId = (userId != null ? userId : "");
+        Portochat.PortoChatMessage notification = ProtoUtil.createChannelPartNotification(channel, senderId);
         ProtoMessage protoMessage = new ProtoMessage(notification);
         socket.writeData(protoMessage);
     }
@@ -211,9 +213,7 @@ public class ServerConnection {
                         break;
                     case PONG:
                         long pingTime = protoMessage.getMessage().getPong().getTimestamp();
-                        System.out.println(messages.getString("ServerConnection.msg.ServerLag") +
-                                (System.currentTimeMillis() - pingTime) +
-                                messages.getString("ServerConnection.msg.Ms"));
+                        logger.log(Level.INFO, "{0}{1}{2}", new Object[]{messages.getString("ServerConnection.msg.ServerLag"), System.currentTimeMillis() - pingTime, messages.getString("ServerConnection.msg.Ms")});
                         break;
                 }
             } else {
