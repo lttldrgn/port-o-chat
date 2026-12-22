@@ -42,28 +42,33 @@ protobuf {
     }
 }
 
-task fullJar(type: Jar) {
-	manifest {
-        attributes 'Implementation-Title': 'Gradle Jar File',
-            'Implementation-Version': archiveVersion,
-            'Main-Class': rootProject.ext.mainClassName
-    }
-    archiveBaseName = 'Port-O-Chat'
-    // Without a classifier the name differs from the plain jar only by case,
-    // so on case-insensitive file systems it overwrites build/libs/port-o-chat-1.0.jar
-    archiveClassifier = 'all'
-    from { configurations.runtimeClasspath.collect { it.isDirectory() ? it : zipTree(it) }
-    } {
-//        exclude ""
-    }
-    with jar
+task serverStartScripts(type: CreateStartScripts) {
+    applicationName = 'port-o-chat-server'
+    mainClass = 'com.lttldrgn.portochat.server.ServerLauncher'
+    classpath = startScripts.classpath
+    outputDir = layout.buildDirectory.dir("serverScripts").get().asFile
 }
 
-task deploy(type: Copy, dependsOn: ['build', 'fullJar']) {
-    from 'src/logging.properties'
-    from 'scripts'
-    from 'build/libs/'
-    into 'build/deploy/'
+// Point the start scripts at the logging.properties in the install directory.
+// Gradle escapes variables in defaultJvmOpts, so put APP_HOME in afterwards.
+tasks.withType(CreateStartScripts).configureEach {
+    defaultJvmOpts = ['-Djava.util.logging.config.file=__APP_HOME__/logging.properties']
+    doLast {
+        unixScript.text = unixScript.text.replace('__APP_HOME__', '\'"$APP_HOME"\'')
+        windowsScript.text = windowsScript.text.replace('__APP_HOME__', '%APP_HOME%')
+    }
+}
+
+distributions {
+    main {
+        contents {
+            from 'src/logging.properties'
+            from(serverStartScripts) {
+                into 'bin'
+                filePermissions { unix('755') }
+            }
+        }
+    }
 }
 
 task debug(type: JavaExec) {

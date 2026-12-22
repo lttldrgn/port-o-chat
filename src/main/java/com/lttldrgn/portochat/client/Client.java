@@ -446,10 +446,20 @@ public class Client extends JFrame implements ActionListener,
             JTextField channelName = new JTextField();
             channelName.setDocument(new FilteredPlainDoc("\\w*", 16));
             Object msg[] = {messages.getString("Client.msg.EnterChannelNameToCreate"), channelName};
-            int returnVal = JOptionPane.showConfirmDialog(rootPane, 
-                    msg, messages.getString("Client.title.ChannelCreation"), 
-                    JOptionPane.OK_CANCEL_OPTION);
-            if (returnVal == JOptionPane.OK_OPTION) {
+            // Override selectInitialValue so the text field gets focus instead of the OK button
+            JOptionPane pane = new JOptionPane(msg, JOptionPane.QUESTION_MESSAGE,
+                    JOptionPane.OK_CANCEL_OPTION) {
+                @Override
+                public void selectInitialValue() {
+                    channelName.requestFocusInWindow();
+                }
+            };
+            JDialog dialog = pane.createDialog(rootPane,
+                    messages.getString("Client.title.ChannelCreation"));
+            dialog.setVisible(true);
+            dialog.dispose();
+            if (pane.getValue() instanceof Integer returnVal
+                    && returnVal == JOptionPane.OK_OPTION) {
                 if (channelName.getText().isEmpty()) {
                     JOptionPane.showMessageDialog(this, 
                             messages.getString("Client.msg.InvalidName"), 
@@ -555,10 +565,20 @@ public class Client extends JFrame implements ActionListener,
         userTextField.addFocusListener(focusListener);
         serverTextField.addFocusListener(focusListener);
         serverPortTextField.addFocusListener(focusListener);
-        userTextField.requestFocusInWindow();
-        int returnVal = JOptionPane.showConfirmDialog(this, optionPanel, 
-                messages.getString("Client.msg.EnterInformation"), JOptionPane.OK_CANCEL_OPTION);
-        if (returnVal != JOptionPane.OK_OPTION) {
+        // Override selectInitialValue so the user name field gets focus instead of the OK button
+        JOptionPane pane = new JOptionPane(optionPanel, JOptionPane.QUESTION_MESSAGE,
+                JOptionPane.OK_CANCEL_OPTION) {
+            @Override
+            public void selectInitialValue() {
+                userTextField.requestFocusInWindow();
+            }
+        };
+        JDialog dialog = pane.createDialog(this,
+                messages.getString("Client.msg.EnterInformation"));
+        dialog.setVisible(true);
+        dialog.dispose();
+        if (!(pane.getValue() instanceof Integer returnVal)
+                || returnVal != JOptionPane.OK_OPTION) {
             return;
         }
         username = userTextField.getText().trim();

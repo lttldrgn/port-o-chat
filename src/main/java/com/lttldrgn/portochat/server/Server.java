@@ -129,7 +129,6 @@ public class Server {
             }
         }
         connection.disconnect();
-        // TODO: Clear out databases
     }
 
     /**
@@ -342,6 +341,8 @@ public class Server {
     }
 
     private void handleChannelPartNotification(User user, ChannelPart channelPart) {
+        // The parting user is the one on this connection. The client-supplied
+        // userId is ignored so a client can't remove someone else.
         String channel = channelPart.getChannel();
         if (!channelDatabase.isUserInChannel(channel, user)) {
             logger.log(Level.INFO, "{0} tried to leave {1} without being in it",

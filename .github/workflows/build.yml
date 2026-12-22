@@ -24,7 +24,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
 
       - name: Build and test
-        run: ./gradlew build fullJar
+        run: ./gradlew build
 
       - name: Upload test reports
         if: failure()
