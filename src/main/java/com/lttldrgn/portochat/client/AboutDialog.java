@@ -22,6 +22,7 @@ import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
 import java.io.IOException;
 import java.net.URI;
+import java.text.MessageFormat;
 import java.util.ResourceBundle;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -42,18 +43,19 @@ import com.lttldrgn.portochat.common.VersionInfo;
  */
 public class AboutDialog extends JDialog implements ActionListener {
     private static final Logger logger = Logger.getLogger(AboutDialog.class.getName());
-    private static final String aboutPortochat = "Port-O-Chat is licensed under " +
-            "<a href=\"http://www.gnu.org/licenses/gpl-3.0.html\">GPL3</a>.<br> " +
-            "<br>The source and latest version of Port-O-Chat can be found at:<br>" +
-            "<a href=\"https://github.com/lttldrgn/port-o-chat\">" + 
+    private static final String LICENSE_LINK =
+            "<a href=\"http://www.gnu.org/licenses/gpl-3.0.html\">GPL3</a>";
+    private static final String SOURCE_LINK =
+            "<a href=\"https://github.com/lttldrgn/port-o-chat\">" +
             "https://github.com/lttldrgn/port-o-chat</a>";
     
-    private ResourceBundle messages = ResourceBundle.getBundle("portochat/resource/MessagesBundle", java.util.Locale.getDefault());
-    private final JButton close = new JButton("Close");
-    private final JButton checkUpdate = new JButton("Check for update");
+    private final ResourceBundle messages = ResourceBundle.getBundle("portochat/resource/MessagesBundle", java.util.Locale.getDefault());
+    private final JButton close = new JButton(messages.getString("AboutDialog.button.Close"));
+    private final JButton checkUpdate = new JButton(messages.getString("AboutDialog.button.CheckForUpdate"));
     
     private AboutDialog(JFrame parent) {
-        super(parent, "About Port-O-Chat");
+        super(parent);
+        setTitle(messages.getString("AboutDialog.title.About"));
         JPanel content = new JPanel();
         content.setLayout(new BorderLayout());
         final JTextPane textPane = new JTextPane();
@@ -112,13 +114,13 @@ public class AboutDialog extends JDialog implements ActionListener {
             switch(result) {
                 case CONNECTION_ERROR:
                     JOptionPane.showMessageDialog(AboutDialog.this,
-                            "Can not check for updates at this time.  Please check your internet connection");
+                            messages.getString("AboutDialog.msg.CannotCheckForUpdates"));
                     break;
                 case OUT_OF_DATE:
-                    JOptionPane.showMessageDialog(AboutDialog.this, "A newer version is available");
+                    JOptionPane.showMessageDialog(AboutDialog.this, messages.getString("Client.msg.NewerVersionAvailable"));
                     break;
                 case UP_TO_DATE:
-                    JOptionPane.showMessageDialog(AboutDialog.this, "Software is up to date.");
+                    JOptionPane.showMessageDialog(AboutDialog.this, messages.getString("AboutDialog.msg.UpToDate"));
                     break;
             }
         });
@@ -127,10 +129,14 @@ public class AboutDialog extends JDialog implements ActionListener {
     private String getAboutText() {
         StringBuilder sb = new StringBuilder();
         sb.append("<html>");
-        sb.append("Running version: ");
+        sb.append(messages.getString("AboutDialog.msg.RunningVersion"));
         sb.append(VersionInfo.CURRENT_VERSION);
         sb.append("<br>");
-        sb.append(aboutPortochat);
+        sb.append(MessageFormat.format(messages.getString("AboutDialog.msg.License"), LICENSE_LINK));
+        sb.append("<br><br>");
+        sb.append(messages.getString("AboutDialog.msg.SourceLocation"));
+        sb.append("<br>");
+        sb.append(SOURCE_LINK);
         sb.append("</html>");
         return sb.toString();
     }

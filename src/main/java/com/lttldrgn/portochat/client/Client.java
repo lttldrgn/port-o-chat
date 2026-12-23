@@ -134,7 +134,7 @@ public class Client extends JFrame implements ActionListener,
         VersionChecker.checkVersion((VersionChecker.VersionResultEnum result) -> {
             switch(result) {
                 case OUT_OF_DATE:
-                    JOptionPane.showMessageDialog(Client.this, "A newer version is available");
+                    JOptionPane.showMessageDialog(Client.this, messages.getString("Client.msg.NewerVersionAvailable"));
                     break;
             }
         });
@@ -148,7 +148,7 @@ public class Client extends JFrame implements ActionListener,
         addWindowListener(new WindowAdapter() {
             @Override
             public void windowClosing(WindowEvent e) {
-                shutdown();
+                confirmAndShutdown();
             }
         });
         
@@ -366,6 +366,17 @@ public class Client extends JFrame implements ActionListener,
         }
     }
     
+    /**
+     * Exits the client, asking the user to confirm first if connected to a server
+     */
+    private void confirmAndShutdown() {
+        if (!connected || JOptionPane.showConfirmDialog(this, messages.getString("Client.msg.Exit"),
+                messages.getString("Client.title.ExitConfirmation"),
+                JOptionPane.OK_CANCEL_OPTION) == JOptionPane.OK_OPTION) {
+            shutdown();
+        }
+    }
+    
     private void shutdown() {
         if (connected) {
             this.disconnectFromServer();
@@ -435,11 +446,7 @@ public class Client extends JFrame implements ActionListener,
     @Override
     public void actionPerformed(ActionEvent e) {
         if (e.getActionCommand().equals(EXIT_COMMAND)) {
-            int returnVal = JOptionPane.showConfirmDialog(this, messages.getString("Client.msg.Exit"), 
-                    messages.getString("Client.title.ExitConfirmation"), JOptionPane.OK_CANCEL_OPTION);
-            if (returnVal == JOptionPane.OK_OPTION) {
-                shutdown();
-            }
+            confirmAndShutdown();
         } else if (e.getActionCommand().equals(CONNECT)) {
             connectToServer();
         } else if (e.getActionCommand().equals(CREATE_CHANNEL)) {
@@ -928,7 +935,7 @@ public class Client extends JFrame implements ActionListener,
     public void userDoesNotExist(String username) {
         ChatPane pane = chatPaneMap.get(username);
         if (pane != null) {
-            pane.showInfoMessage(username + " is not connected", "disconnect");
+            pane.showInfoMessage(username + messages.getString("Client.msg.IsNotConnected"), "disconnect");
         }
     }
     

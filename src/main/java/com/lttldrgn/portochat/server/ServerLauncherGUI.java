@@ -7,6 +7,7 @@ package com.lttldrgn.portochat.server;
 import java.awt.FlowLayout;
 import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
+import java.util.ResourceBundle;
 import javax.swing.JButton;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
@@ -22,8 +23,10 @@ import com.lttldrgn.portochat.common.Settings;
  * @author Brandon
  */
 public class ServerLauncherGUI extends JFrame implements ActionListener {
+    private static final int MAX_PORT = 65535;
+    private final ResourceBundle messages = ResourceBundle.getBundle("portochat/resource/MessagesBundle", java.util.Locale.getDefault());
     private final Server server;
-    private final JButton stopStartButton = new JButton("Start Server");
+    private final JButton stopStartButton = new JButton(messages.getString("ServerLauncherGUI.button.StartServer"));
     private final JTextField portEntryField = new JTextField(5);
     // TODO: Show console with server output
     private final JTextArea console = new JTextArea();
@@ -31,13 +34,14 @@ public class ServerLauncherGUI extends JFrame implements ActionListener {
     private boolean running = false;
     
     private ServerLauncherGUI() {
-        super("Port-O-Chat Server");
+        super();
+        setTitle(messages.getString("ServerLauncherGUI.title.Server"));
         server = new Server();
     }
     
     private void init() {
         setLayout(new FlowLayout());
-        add(new JLabel("Port"));
+        add(new JLabel(messages.getString("ServerLauncherGUI.msg.Port")));
         portEntryField.setText(Integer.toString(Settings.DEFAULT_SERVER_PORT));
         add(portEntryField);
         add(stopStartButton);
@@ -51,8 +55,8 @@ public class ServerLauncherGUI extends JFrame implements ActionListener {
         return gui;
     }
     
-    private void start(int port) {
-        server.bind(port);
+    private boolean start(int port) {
+        return server.bind(port);
     }
     
     public static void main(String[] args) {
@@ -69,18 +73,24 @@ public class ServerLauncherGUI extends JFrame implements ActionListener {
                 System.out.println("Shutting down server.");
                 server.shutdown();
                 running = false;
-                stopStartButton.setText("Start Server");
+                portEntryField.setEnabled(true);
+                stopStartButton.setText(messages.getString("ServerLauncherGUI.button.StartServer"));
             } else {
-                int port = Settings.DEFAULT_SERVER_PORT;
+                int port;
                 try {
                     port = Integer.parseInt(portEntryField.getText());
                 } catch (NumberFormatException nfe) {
-                    JOptionPane.showMessageDialog(this, "Port is not valid");
-                    return;
+                    port = -1;
                 }
-                start(port);
-                running = true;
-                stopStartButton.setText("Stop Server");
+                if (port < 1 || port > MAX_PORT) {
+                    JOptionPane.showMessageDialog(this, messages.getString("ServerLauncherGUI.msg.InvalidPort"));
+                } else if (start(port)) {
+                    running = true;
+                    portEntryField.setEnabled(false);
+                    stopStartButton.setText(messages.getString("ServerLauncherGUI.button.StopServer"));
+                } else {
+                    JOptionPane.showMessageDialog(this, messages.getString("ServerLauncherGUI.msg.CouldNotStartServer"));
+                }
             }
         }
     }
