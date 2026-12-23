@@ -961,7 +961,9 @@ public class Client extends JFrame implements ActionListener,
                 if (user != null) {
                     connection.sendMessage(user.getId(), isChannel, action, message);
                 } else {
-                    JOptionPane.showMessageDialog(this, recipient + " not found in user list", "No such user", JOptionPane.ERROR_MESSAGE);
+                    JOptionPane.showMessageDialog(this,
+                            recipient + messages.getString("Client.msg.NotFoundInUserList"),
+                            messages.getString("Client.title.NoSuchUser"), JOptionPane.ERROR_MESSAGE);
                 }
             }
         } else {
