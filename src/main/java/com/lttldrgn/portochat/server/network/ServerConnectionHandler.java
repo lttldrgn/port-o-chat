@@ -101,7 +101,9 @@ public class ServerConnectionHandler extends ConnectionHandler {
                         disconnect();
                     }
                 } catch (SocketException ex) {
-                    logger.log(Level.INFO, "Server Socket closed", ex);
+                    if (listening) {
+                        logger.log(Level.INFO, "Server Socket closed unexpectedly", ex);
+                    }
                 } catch (IOException ex) {
                     logger.log(Level.SEVERE, "Unable to accept client", ex);
                 }

@@ -273,6 +273,12 @@ public class ServerConnection {
                     listeners.forEach((listener) -> listener.channelStatusReceived(channelRemoved, false));
                     break;
                 case USERCONNECTIONSTATUS:
+                    if (!notification.getUserConnectionStatus().hasUser()) {
+                        // ConnectionHandler sends a status without a user when
+                        // the connection to the server closes
+                        listeners.forEach((listener) -> listener.serverConnectionLost(ServerConnection.this));
+                        break;
+                    }
                     User user = ProtoUtil.convertToUser(notification.getUserConnectionStatus().getUser());
                     boolean connected = notification.getUserConnectionStatus().getConnected();
                     if (connected) {

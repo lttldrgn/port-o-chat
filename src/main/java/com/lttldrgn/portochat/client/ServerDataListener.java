@@ -80,4 +80,11 @@ public interface ServerDataListener {
      * @param username Name of the message recipient
      */
     public void userDoesNotExist(String username);
+
+    /**
+     * This method is called when the connection to the server has closed, for
+     * example because the server shut down or the network dropped.
+     * @param connection The connection that closed
+     */
+    public void serverConnectionLost(ServerConnection connection);
 }
