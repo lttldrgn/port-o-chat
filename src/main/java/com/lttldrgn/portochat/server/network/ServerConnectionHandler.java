@@ -69,7 +69,6 @@ public class ServerConnectionHandler extends ConnectionHandler {
             listening = false;
         }
         super.cleanup();
-        // TODO: Should listeners be cleared also?
     }
     
     /*

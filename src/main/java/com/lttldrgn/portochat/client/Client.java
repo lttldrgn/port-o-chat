@@ -643,6 +643,7 @@ public class Client extends JFrame implements ActionListener,
         connection.removeDataListener(this);
         connection = null;
         connected = false;
+        serverData.reset();
         connectMenu.setEnabled(true);
         createChannelMenu.setEnabled(false);
         disconnect.setEnabled(false);
