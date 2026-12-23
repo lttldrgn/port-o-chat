@@ -73,20 +73,21 @@ public class ConnectionHandler {
         userDatabase = UserDatabase.getInstance();
     }
 
-    /*
-     * This method connects to a specified host and port
+    /**
+     * This method connects to a specified host and port. Call this only once
+     * per instance. Create a new ConnectionHandler to reconnect.
      * 
      * @param host the hostname
      * @param port the port number
      * 
      * @return true if successful
+     * @throws java.io.IOException
      */
     public boolean connect(String host, int port) throws IOException {
 
         serverUser = new User();
         serverUser.setHost(host);
 
-        // TODO cleanup old handlers on reconnect?
         serverUser.addHandler(new ChatHandler());
         isClientSocket = true;
         clientSocket = new Socket(host, port);
@@ -217,7 +218,7 @@ public class ConnectionHandler {
         }
 
         writeQueue.clear();
-        // TODO: Should listeners be cleared also?
+        // Listeners are kept: each IncomingTask still has to report its disconnect
     }
 
     private List<BufferHandler> getHandlers(Socket socket) {

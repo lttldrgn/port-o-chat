@@ -643,6 +643,7 @@ public class Client extends JFrame implements ActionListener,
         connection.removeDataListener(this);
         connection = null;
         connected = false;
+        serverData.reset();
         connectMenu.setEnabled(true);
         createChannelMenu.setEnabled(false);
         disconnect.setEnabled(false);
@@ -730,10 +731,6 @@ public class Client extends JFrame implements ActionListener,
         SwingUtilities.invokeLater(new Runnable() {
             @Override
             public void run() {
-                if (user == null) {
-                    disconnectFromServer();
-                    return;
-                }
                 if (contactListModel.contains(user.getName())) {
                     contactListModel.removeElement(user.getName());
                 }
@@ -935,6 +932,24 @@ public class Client extends JFrame implements ActionListener,
         }
     }
     
+    @Override
+    public void channelDoesNotExist(String channel) {
+        ChatPane pane = channelPaneMap.get(channel);
+        if (pane != null) {
+            pane.showInfoMessage(messages.getString("Client.msg.ChannelDoesNotExist"), "disconnect");
+        }
+    }
+
+    @Override
+    public void serverConnectionLost(ServerConnection lostConnection) {
+        SwingUtilities.invokeLater(() -> {
+            // Ignore a connection that was already replaced or closed by the user
+            if (connection == lostConnection) {
+                disconnectFromServer();
+            }
+        });
+    }
+
     @Override
     public boolean sendMessage(String recipient, boolean isChannel, boolean action, String message) {
         boolean sent = true;

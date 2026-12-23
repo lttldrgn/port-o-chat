@@ -122,7 +122,6 @@ public class Server {
                 (ArrayList<Socket>) userDatabase.getSocketList();
         for (Socket socket : userSocketList) {
             try {
-                // TODO: Send disconnect server message to clients
                 socket.close();
             } catch (IOException ex) {
                 logger.log(Level.SEVERE, null, ex);

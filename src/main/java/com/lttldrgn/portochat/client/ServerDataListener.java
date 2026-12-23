@@ -80,4 +80,17 @@ public interface ServerDataListener {
      * @param username Name of the message recipient
      */
     public void userDoesNotExist(String username);
+
+    /**
+     * Notification from the server when a message is sent to a channel that does not exist
+     * @param channel Name of the channel the message was sent to
+     */
+    public void channelDoesNotExist(String channel);
+
+    /**
+     * This method is called when the connection to the server has closed, for
+     * example because the server shut down or the network dropped.
+     * @param connection The connection that closed
+     */
+    public void serverConnectionLost(ServerConnection connection);
 }

@@ -244,7 +244,9 @@ public class ServerConnection {
         private void handleErrorMessage(ErrorMessage errorMessage) {
             switch (errorMessage.getErrorType()) {
                 case ChannelDoesNotExist:
-                    // TODO log to console
+                    for (ServerDataListener listener : listeners) {
+                        listener.channelDoesNotExist(errorMessage.getAdditionalMessage());
+                    }
                     break;
                 case UserNameInUse:
                     for (ServerDataListener listener : listeners) {
@@ -273,6 +275,12 @@ public class ServerConnection {
                     listeners.forEach((listener) -> listener.channelStatusReceived(channelRemoved, false));
                     break;
                 case USERCONNECTIONSTATUS:
+                    if (!notification.getUserConnectionStatus().hasUser()) {
+                        // ConnectionHandler sends a status without a user when
+                        // the connection to the server closes
+                        listeners.forEach((listener) -> listener.serverConnectionLost(ServerConnection.this));
+                        break;
+                    }
                     User user = ProtoUtil.convertToUser(notification.getUserConnectionStatus().getUser());
                     boolean connected = notification.getUserConnectionStatus().getConnected();
                     if (connected) {

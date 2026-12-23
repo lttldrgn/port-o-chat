@@ -103,7 +103,12 @@ public class ServerDataStorage {
         return nameToUser.get(username);
     }
 
+    /**
+     * Forget all users. Call this after disconnecting, since the server gives
+     * users new IDs when they reconnect. Listeners are not notified.
+     */
     public void reset() {
         userIdMap.clear();
+        nameToUser.clear();
     }
 }
