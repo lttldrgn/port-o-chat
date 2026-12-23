@@ -933,6 +933,14 @@ public class Client extends JFrame implements ActionListener,
     }
     
     @Override
+    public void channelDoesNotExist(String channel) {
+        ChatPane pane = channelPaneMap.get(channel);
+        if (pane != null) {
+            pane.showInfoMessage(messages.getString("Client.msg.ChannelDoesNotExist"), "disconnect");
+        }
+    }
+
+    @Override
     public void serverConnectionLost(ServerConnection lostConnection) {
         SwingUtilities.invokeLater(() -> {
             // Ignore a connection that was already replaced or closed by the user

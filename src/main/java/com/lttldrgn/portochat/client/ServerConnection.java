@@ -244,7 +244,9 @@ public class ServerConnection {
         private void handleErrorMessage(ErrorMessage errorMessage) {
             switch (errorMessage.getErrorType()) {
                 case ChannelDoesNotExist:
-                    // TODO log to console
+                    for (ServerDataListener listener : listeners) {
+                        listener.channelDoesNotExist(errorMessage.getAdditionalMessage());
+                    }
                     break;
                 case UserNameInUse:
                     for (ServerDataListener listener : listeners) {
