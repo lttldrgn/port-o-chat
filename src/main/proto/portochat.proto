@@ -38,6 +38,7 @@ message PortoChatMessage {
         GroupCommit groupCommit = 17;
         CommitResult commitResult = 18;
         GroupWelcome groupWelcome = 19;
+        RejoinGroup rejoinGroup = 20;
     }
 }
 
@@ -93,15 +94,24 @@ message GroupTarget {
     }
 }
 
-// Server to client: create the group as its first member
+// Client to server: this client can't follow the group any more, for example
+// because a commit failed. The server has it removed and added again.
+message RejoinGroup {
+    bytes groupId = 1;
+}
+
+// Server to client: create the group as its first member. Replaces any earlier
+// group for the same target, like GroupWelcome does.
 message CreateGroup {
     bytes groupId = 1;
     GroupTarget target = 2;
 }
 
-// Server to a group member: make a commit that adds or removes a user
+// Server to a group member: make a commit that adds or removes a user. Replaces
+// any earlier request for the group that hasn't been answered by a CommitResult.
 message MembershipRequest {
     bytes groupId = 1;
+    uint64 requestId = 4;
     oneof Change {
         MemberAdd add = 2;
         MemberRemove remove = 3;
@@ -122,6 +132,7 @@ message GroupCommit {
     uint64 epoch = 2; // the epoch the commit was made in
     bytes commit = 3;
     bytes welcome = 4;
+    uint64 requestId = 5; // only set towards the server
 }
 
 // Server to the client that made a commit
@@ -129,6 +140,7 @@ message CommitResult {
     bytes groupId = 1;
     uint64 epoch = 2; // the epoch the commit was made in
     bool accepted = 3;
+    uint64 requestId = 4;
 }
 
 // Server to a client that was added to a group

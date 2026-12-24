@@ -23,6 +23,8 @@ import com.lttldrgn.portochat.proto.Portochat.ChannelList;
 import com.lttldrgn.portochat.proto.Portochat.ChannelPart;
 import com.lttldrgn.portochat.proto.Portochat.ChatMessage;
 import com.lttldrgn.portochat.proto.Portochat.ErrorMessage;
+import com.lttldrgn.portochat.proto.Portochat.GroupCommit;
+import com.lttldrgn.portochat.proto.Portochat.GroupTarget;
 import com.lttldrgn.portochat.proto.Portochat.Notification;
 import com.lttldrgn.portochat.proto.Portochat.Ping;
 import com.lttldrgn.portochat.proto.Portochat.Pong;
@@ -310,6 +312,172 @@ public class ProtoUtil {
     public static PortoChatMessage createChannelDoesNotExistError(String channelId) {
         PortoChatMessage.Builder appMessage = PortoChatMessage.newBuilder();
         appMessage.getErrorMessageBuilder().setErrorType(ErrorMessage.ErrorType.ChannelDoesNotExist).setAdditionalMessage(channelId);
+        return appMessage.build();
+    }
+
+    /**
+     * Create a message with single use key packages for adding this client to groups
+     * @param keyPackages Encoded key packages
+     * @return PortoChatMessage
+     */
+    public static PortoChatMessage createKeyPackageUpload(List<ByteString> keyPackages) {
+        PortoChatMessage.Builder appMessage = PortoChatMessage.newBuilder();
+        appMessage.getKeyPackageUploadBuilder().addAllKeyPackages(keyPackages);
+        return appMessage.build();
+    }
+
+    /**
+     * Create a request for more key packages
+     * @param count How many are needed
+     * @return PortoChatMessage
+     */
+    public static PortoChatMessage createKeyPackageRequest(int count) {
+        PortoChatMessage.Builder appMessage = PortoChatMessage.newBuilder();
+        appMessage.getKeyPackageRequestBuilder().setCount(count);
+        return appMessage.build();
+    }
+
+    /**
+     * Create a request to start an encrypted conversation
+     * @param userId Id of the other user
+     * @return PortoChatMessage
+     */
+    public static PortoChatMessage createOpenDirectGroup(String userId) {
+        PortoChatMessage.Builder appMessage = PortoChatMessage.newBuilder();
+        appMessage.getOpenDirectGroupBuilder().setUserId(userId);
+        return appMessage.build();
+    }
+
+    /**
+     * Create a request to be removed from a group and added again
+     * @param groupId Id of the group
+     * @return PortoChatMessage
+     */
+    public static PortoChatMessage createRejoinGroup(ByteString groupId) {
+        PortoChatMessage.Builder appMessage = PortoChatMessage.newBuilder();
+        appMessage.getRejoinGroupBuilder().setGroupId(groupId);
+        return appMessage.build();
+    }
+
+    /**
+     * Create an order to start a group
+     * @param groupId Id of the group
+     * @param target What the group is used for
+     * @return PortoChatMessage
+     */
+    public static PortoChatMessage createCreateGroup(ByteString groupId, GroupTarget target) {
+        PortoChatMessage.Builder appMessage = PortoChatMessage.newBuilder();
+        appMessage.getCreateGroupBuilder().setGroupId(groupId).setTarget(target);
+        return appMessage.build();
+    }
+
+    /**
+     * Create a request to add a user to a group
+     * @param groupId Id of the group
+     * @param requestId Id to repeat in the commit
+     * @param userName Name of the user to add
+     * @param keyPackage Key package of the user to add
+     * @return PortoChatMessage
+     */
+    public static PortoChatMessage createMemberAddRequest(ByteString groupId, long requestId,
+            String userName, ByteString keyPackage) {
+        PortoChatMessage.Builder appMessage = PortoChatMessage.newBuilder();
+        appMessage.getMembershipRequestBuilder().setGroupId(groupId).setRequestId(requestId)
+                .getAddBuilder().setUserName(userName).setKeyPackage(keyPackage);
+        return appMessage.build();
+    }
+
+    /**
+     * Create a request to remove a user from a group
+     * @param groupId Id of the group
+     * @param requestId Id to repeat in the commit
+     * @param userName Name the user was added with
+     * @return PortoChatMessage
+     */
+    public static PortoChatMessage createMemberRemoveRequest(ByteString groupId, long requestId,
+            String userName) {
+        PortoChatMessage.Builder appMessage = PortoChatMessage.newBuilder();
+        appMessage.getMembershipRequestBuilder().setGroupId(groupId).setRequestId(requestId)
+                .getRemoveBuilder().setUserName(userName);
+        return appMessage.build();
+    }
+
+    /**
+     * Create the answer to a membership request
+     * @param groupId Id of the group
+     * @param requestId Id of the membership request
+     * @param epoch Epoch the commit was made in
+     * @param commit The commit
+     * @param welcome Welcome for the added user, null if nobody was added
+     * @return PortoChatMessage
+     */
+    public static PortoChatMessage createGroupCommit(ByteString groupId, long requestId, long epoch,
+            ByteString commit, ByteString welcome) {
+        PortoChatMessage.Builder appMessage = PortoChatMessage.newBuilder();
+        GroupCommit.Builder groupCommit = appMessage.getGroupCommitBuilder();
+        groupCommit.setGroupId(groupId).setRequestId(requestId).setEpoch(epoch).setCommit(commit);
+        if (welcome != null) {
+            groupCommit.setWelcome(welcome);
+        }
+        return appMessage.build();
+    }
+
+    /**
+     * Create the message that passes a commit on to the other members
+     * @param groupId Id of the group
+     * @param epoch Epoch the commit was made in
+     * @param commit The commit
+     * @return PortoChatMessage
+     */
+    public static PortoChatMessage createGroupCommitNotification(ByteString groupId, long epoch,
+            ByteString commit) {
+        PortoChatMessage.Builder appMessage = PortoChatMessage.newBuilder();
+        appMessage.getGroupCommitBuilder().setGroupId(groupId).setEpoch(epoch).setCommit(commit);
+        return appMessage.build();
+    }
+
+    /**
+     * Create the message that tells a client if its commit was accepted
+     * @param commit The commit this is about
+     * @param accepted True if the commit takes effect
+     * @return PortoChatMessage
+     */
+    public static PortoChatMessage createCommitResult(GroupCommit commit, boolean accepted) {
+        PortoChatMessage.Builder appMessage = PortoChatMessage.newBuilder();
+        appMessage.getCommitResultBuilder().setGroupId(commit.getGroupId())
+                .setRequestId(commit.getRequestId()).setEpoch(commit.getEpoch())
+                .setAccepted(accepted);
+        return appMessage.build();
+    }
+
+    /**
+     * Create the message for a user that was added to a group
+     * @param groupId Id of the group
+     * @param target What the group is used for
+     * @param welcome The welcome made by the member that added the user
+     * @return PortoChatMessage
+     */
+    public static PortoChatMessage createGroupWelcome(ByteString groupId, GroupTarget target,
+            ByteString welcome) {
+        PortoChatMessage.Builder appMessage = PortoChatMessage.newBuilder();
+        appMessage.getGroupWelcomeBuilder().setGroupId(groupId).setTarget(target).setWelcome(welcome);
+        return appMessage.build();
+    }
+
+    /**
+     * Create an encrypted chat message
+     * @param senderId Id of the sender
+     * @param destinationId Id of the destination (user or channel)
+     * @param isChannel Set true if destined for a channel
+     * @param groupId Id of the group the message is encrypted for
+     * @param encryptedContent The encrypted ChatContent
+     * @return PortoChatMessage
+     */
+    public static PortoChatMessage createEncryptedChatMessage(String senderId, String destinationId,
+            boolean isChannel, ByteString groupId, ByteString encryptedContent) {
+        PortoChatMessage.Builder appMessage = PortoChatMessage.newBuilder();
+        appMessage.getChatMessageBuilder().setSenderId(senderId).setDestinationId(destinationId)
+                .setIsChannel(isChannel).setGroupId(groupId).setEncryptedContent(encryptedContent);
         return appMessage.build();
     }
 }

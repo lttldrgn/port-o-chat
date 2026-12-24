@@ -39,13 +39,18 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import com.google.protobuf.ByteString;
 import com.lttldrgn.portochat.common.User;
 import com.lttldrgn.portochat.common.Settings;
 import com.lttldrgn.portochat.common.network.ConnectionHandler;
 import com.lttldrgn.portochat.common.protocol.DefaultData;
 import com.lttldrgn.portochat.common.protocol.ProtoMessage;
 import com.lttldrgn.portochat.common.protocol.ProtoUtil;
+import com.lttldrgn.portochat.proto.Portochat.ChatMessage;
+import com.lttldrgn.portochat.proto.Portochat.CreateGroup;
 import com.lttldrgn.portochat.proto.Portochat.ErrorMessage;
+import com.lttldrgn.portochat.proto.Portochat.GroupWelcome;
+import com.lttldrgn.portochat.proto.Portochat.MembershipRequest;
 import com.lttldrgn.portochat.proto.Portochat.PortoChatMessage;
 
 /**
@@ -370,6 +375,84 @@ class ServerIntegrationTest {
         alice.send(ProtoUtil.createChatMessage(alice.id, bob.id, false, "short", false));
 
         assertEquals("short", bob.nextChatText());
+    }
+
+    @Test
+    void groupMessagesTravelBetweenClients() throws Exception {
+        // The MLS data is opaque to the server, so any bytes will do
+        ByteString data = ByteString.copyFromUtf8("opaque");
+        TestClient alice = registeredClient("alice");
+        TestClient bob = registeredClient("bob");
+        for (TestClient client : List.of(alice, bob)) {
+            client.send(ProtoUtil.createKeyPackageUpload(List.of(data, data, data, data)));
+            client.sync();
+        }
+
+        alice.send(ProtoUtil.createOpenDirectGroup(bob.id));
+        CreateGroup created = alice.waitFor(PortoChatMessage::hasCreateGroup).getCreateGroup();
+        assertEquals(bob.id, created.getTarget().getUserId());
+        MembershipRequest request =
+                alice.waitFor(PortoChatMessage::hasMembershipRequest).getMembershipRequest();
+        assertEquals(bob.name, request.getAdd().getUserName());
+        assertEquals(data, request.getAdd().getKeyPackage());
+
+        alice.send(ProtoUtil.createGroupCommit(created.getGroupId(), request.getRequestId(), 0, data, data));
+        assertTrue(alice.waitFor(PortoChatMessage::hasCommitResult).getCommitResult().getAccepted());
+        GroupWelcome welcome = bob.waitFor(PortoChatMessage::hasGroupWelcome).getGroupWelcome();
+        assertEquals(created.getGroupId(), welcome.getGroupId());
+        assertEquals(alice.id, welcome.getTarget().getUserId());
+
+        bob.send(ProtoUtil.createEncryptedChatMessage("forged", "forged", true, created.getGroupId(), data));
+        ChatMessage chat = alice.waitFor(PortoChatMessage::hasChatMessage).getChatMessage();
+        assertEquals(bob.id, chat.getSenderId());
+        assertEquals(alice.id, chat.getDestinationId());
+        assertFalse(chat.getIsChannel());
+        assertEquals(data, chat.getEncryptedContent());
+    }
+
+    @Test
+    void leavingOrDisconnectingUsersAreRemovedFromTheGroup() throws Exception {
+        ByteString data = ByteString.copyFromUtf8("opaque");
+        String channel = uniqueName("#encrypted");
+        List<TestClient> all = List.of(
+                registeredClient("alice"), registeredClient("bob"), registeredClient("carol"));
+        TestClient alice = all.get(0);
+        long epoch = 0;
+        for (TestClient client : all) {
+            client.send(ProtoUtil.createKeyPackageUpload(List.of(data, data, data, data)));
+            client.join(channel);
+            if (client != alice) {
+                answerRequest(alice, epoch++, data);
+                client.waitFor(PortoChatMessage::hasGroupWelcome);
+            }
+        }
+
+        all.get(1).send(ProtoUtil.createChannelPartNotification(channel, all.get(1).id));
+        assertEquals(all.get(1).name, answerRequest(alice, epoch++, null).getRemove().getUserName());
+        all.get(2).close();
+        assertEquals(all.get(2).name, answerRequest(alice, epoch, null).getRemove().getUserName());
+    }
+
+    private static MembershipRequest answerRequest(TestClient client, long epoch, ByteString welcome)
+            throws InterruptedException {
+        MembershipRequest request =
+                client.waitFor(PortoChatMessage::hasMembershipRequest).getMembershipRequest();
+        client.send(ProtoUtil.createGroupCommit(request.getGroupId(), request.getRequestId(), epoch,
+                ByteString.copyFromUtf8("commit"), welcome));
+        assertTrue(client.waitFor(PortoChatMessage::hasCommitResult).getCommitResult().getAccepted());
+        return request;
+    }
+
+    @Test
+    void encryptedMessageToMissingUserReportsMissingUser() throws Exception {
+        TestClient alice = registeredClient("alice");
+
+        alice.send(ProtoUtil.createEncryptedChatMessage(alice.id, "missing", false,
+                ByteString.copyFromUtf8("group"), ByteString.copyFromUtf8("opaque")));
+
+        PortoChatMessage reply = alice.waitFor(m -> m.hasNotification()
+                && m.getNotification().hasUserDoesNotExist());
+        assertEquals("missing", reply.getNotification().getUserDoesNotExist().getUser().getId());
     }
 
     @Test

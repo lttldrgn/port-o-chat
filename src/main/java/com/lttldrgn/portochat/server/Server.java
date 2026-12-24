@@ -60,6 +60,7 @@ public class Server {
     private ServerConnectionHandler connection;
     private final Timer timer;
     private final TimerTask task;
+    private final GroupManager groupManager;
     private static final int CLIENT_POLL_INTERVAL_MILLIS = 60000;
     
     /**
@@ -70,6 +71,7 @@ public class Server {
         userDatabase = UserDatabase.getInstance();
         channelDatabase = ChannelDatabase.getInstance();
         timer = new Timer();
+        groupManager = new GroupManager(this::sendToUser, this::schedule);
         task = new TimerTask() {
             @Override
             public void run() {
@@ -83,6 +85,28 @@ public class Server {
             }
         };
         timer.schedule(task, 5000, CLIENT_POLL_INTERVAL_MILLIS);
+    }
+
+    private void sendToUser(User user, PortoChatMessage message) {
+        // The socket is null if the user just disconnected
+        Socket socket = userDatabase.getSocketForUser(user);
+        if (socket != null) {
+            connection.writeData(socket, new ProtoMessage(message));
+        }
+    }
+
+    private void schedule(Runnable action, long delayMillis) {
+        timer.schedule(new TimerTask() {
+            @Override
+            public void run() {
+                try {
+                    action.run();
+                } catch (Exception e) {
+                    // keep the timer alive, but don't hide the failure
+                    logger.log(Level.SEVERE, "Error running scheduled action", e);
+                }
+            }
+        }, delayMillis);
     }
 
     /**
@@ -218,6 +242,19 @@ public class Server {
             case CHATMESSAGE:
                 handleChatMessage(protoMessage.getMessage().getChatMessage(), socket, user);
                 break;
+            case KEYPACKAGEUPLOAD:
+                groupManager.addKeyPackages(user,
+                        protoMessage.getMessage().getKeyPackageUpload().getKeyPackagesList());
+                break;
+            case OPENDIRECTGROUP:
+                handleOpenDirectGroup(user, protoMessage.getMessage().getOpenDirectGroup().getUserId(), socket);
+                break;
+            case GROUPCOMMIT:
+                groupManager.handleCommit(user, protoMessage.getMessage().getGroupCommit());
+                break;
+            case REJOINGROUP:
+                groupManager.rejoin(user, protoMessage.getMessage().getRejoinGroup().getGroupId());
+                break;
             default:
                 logger.log(Level.INFO, "Message type not supported: {0}", protoMessage.getMessage().getApplicationMessageCase());
         }
@@ -283,6 +320,9 @@ public class Server {
             logger.log(Level.INFO, "Renamed of {0} to {1} was {2}",
                     new Object[]{oldUserName, newName,
                         success ? "successful!" : "unsuccessful!"});
+            if (success) {
+                groupManager.userRenamed(user);
+            }
         }
 
         if (success) {
@@ -350,6 +390,7 @@ public class Server {
         Portochat.PortoChatMessage join = ProtoUtil.createChannelJoinNotification(channel, user.getId());
         ProtoMessage protoMessage = new ProtoMessage(join);
         sendToChannelUsers(channel, user, protoMessage);
+        groupManager.channelJoined(channel, user);
     }
 
     private void handleNotification(User user, Notification notification, boolean local) {
@@ -391,6 +432,7 @@ public class Server {
             ProtoMessage protoMessage = new ProtoMessage(newPart);
             sendToChannelUsers(channel, user, protoMessage);
         }
+        groupManager.channelParted(channel, user);
     }
 
     private void handleUserConnectionStatus(UserConnectionStatus userConnection) {
@@ -401,6 +443,7 @@ public class Server {
             // never find a channel member that has no socket
             List<String> removedChannels = channelDatabase.removeUserFromAllChannels(user);
             boolean registered = userDatabase.removeUser(user);
+            groupManager.userDisconnected(user);
 
             // Notify of channels removed because this user was the last one in them
             for (String channel : removedChannels) {
@@ -427,6 +470,11 @@ public class Server {
     private void handleChatMessage(ChatMessage chatMessage, Socket socket, User user) {
         if (user.getName() == null) {
             logger.log(Level.WARNING, "Ignoring chat message from unregistered user {0}", user);
+            return;
+        }
+
+        if (!chatMessage.getGroupId().isEmpty()) {
+            handleEncryptedChatMessage(chatMessage, socket, user);
             return;
         }
 
@@ -457,14 +505,49 @@ public class Server {
             if (toUserSocket != null) {
                 connection.writeData(toUserSocket, protoMessage);
             } else {
-                // Report the missing recipient. Only its id is known since it
-                // is no longer in the user database.
-                User missingUser = new User();
-                missingUser.setId(chatMessage.getDestinationId());
-                ProtoMessage doesNotExist = new ProtoMessage(ProtoUtil.createUserDoesNotExist(missingUser));
-                connection.writeData(socket, doesNotExist);
+                sendUserDoesNotExist(chatMessage.getDestinationId(), socket);
             }
         }
+    }
+
+    private void handleEncryptedChatMessage(ChatMessage chatMessage, Socket socket, User user) {
+        if (!groupManager.relayChat(user, chatMessage)) {
+            String destination = chatMessage.getDestinationId();
+            if (chatMessage.getIsChannel() && !channelDatabase.channelExists(destination)) {
+                connection.writeData(socket, new ProtoMessage(
+                        ProtoUtil.createChannelDoesNotExistError(destination)));
+            } else if (!chatMessage.getIsChannel()
+                    && userDatabase.getSocketByUserId(destination) == null) {
+                sendUserDoesNotExist(destination, socket);
+            } else {
+                logger.log(Level.WARNING, "Ignoring message from {0}, not in the encrypted group", user);
+            }
+        }
+    }
+
+    private void handleOpenDirectGroup(User user, String otherId, Socket socket) {
+        if (user.getName() == null) {
+            logger.log(Level.WARNING, "Ignoring conversation from unregistered user {0}", user);
+            return;
+        }
+        Socket otherSocket = userDatabase.getSocketByUserId(otherId);
+        User other = (otherSocket != null ? userDatabase.getUserOfSocket(otherSocket) : null);
+        if (other != null) {
+            groupManager.openDirectGroup(user, other);
+            if (userDatabase.getSocketForUser(other) == null) {
+                // Disconnected meanwhile, maybe before the group was there to clean up
+                groupManager.userDisconnected(other);
+            }
+        } else {
+            sendUserDoesNotExist(otherId, socket);
+        }
+    }
+
+    private void sendUserDoesNotExist(String userId, Socket socket) {
+        // Only the id is known since the user is no longer in the user database
+        User missingUser = new User();
+        missingUser.setId(userId);
+        connection.writeData(socket, new ProtoMessage(ProtoUtil.createUserDoesNotExist(missingUser)));
     }
     private void sendToAllSockets(List<Socket> userSocketList, DefaultData data) {
         if (userSocketList != null && !userSocketList.isEmpty()) {
