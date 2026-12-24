@@ -40,10 +40,12 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import com.lttldrgn.portochat.common.User;
+import com.lttldrgn.portochat.common.Settings;
 import com.lttldrgn.portochat.common.network.ConnectionHandler;
 import com.lttldrgn.portochat.common.protocol.DefaultData;
 import com.lttldrgn.portochat.common.protocol.ProtoMessage;
 import com.lttldrgn.portochat.common.protocol.ProtoUtil;
+import com.lttldrgn.portochat.proto.Portochat.ErrorMessage;
 import com.lttldrgn.portochat.proto.Portochat.PortoChatMessage;
 
 /**
@@ -321,6 +323,56 @@ class ServerIntegrationTest {
     }
 
     @Test
+    void helloIsAnsweredWithServerVersion() throws Exception {
+        TestClient client = client();
+
+        PortoChatMessage hello = client.waitFor(PortoChatMessage::hasHello);
+
+        assertEquals(Settings.PROTOCOL_VERSION, hello.getHello().getProtocolVersion());
+    }
+
+    @Test
+    void clientWithAnotherVersionIsRejected() throws Exception {
+        TestClient client = clientWithoutHello();
+
+        client.send(ProtoUtil.createHello(Settings.PROTOCOL_VERSION + 1));
+
+        assertRejected(client);
+    }
+
+    @Test
+    void clientWithoutVersionIsRejected() throws Exception {
+        TestClient client = clientWithoutHello();
+        String name = uniqueName("old");
+
+        // Both messages are ignored, not just the first
+        client.send(ProtoUtil.createSetUserNameRequest(name));
+        client.send(ProtoUtil.createSetUserNameRequest(name));
+
+        assertRejected(client);
+        client().register(name);
+    }
+
+    private static void assertRejected(TestClient client) throws InterruptedException {
+        PortoChatMessage error = client.waitFor(
+                m -> m.hasErrorMessage() || m.hasNotification() && m.getNotification().hasUserNameSet());
+        assertEquals(ErrorMessage.ErrorType.IncompatibleVersion,
+                error.getErrorMessage().getErrorType());
+        client.waitForServerDisconnect();
+    }
+
+    @Test
+    void tooLongMessageIsDroppedWithoutBreakingTheConnection() throws Exception {
+        TestClient alice = registeredClient("alice");
+        TestClient bob = registeredClient("bob");
+
+        alice.send(ProtoUtil.createChatMessage(alice.id, bob.id, false, "x".repeat(70000), false));
+        alice.send(ProtoUtil.createChatMessage(alice.id, bob.id, false, "short", false));
+
+        assertEquals("short", bob.nextChatText());
+    }
+
+    @Test
     void invalidPublicKeyIsIgnored() throws Exception {
         TestClient unnamed = client();
 
@@ -364,6 +416,12 @@ class ServerIntegrationTest {
     }
 
     private TestClient client() throws IOException {
+        TestClient client = clientWithoutHello();
+        client.send(ProtoUtil.createHello(Settings.PROTOCOL_VERSION));
+        return client;
+    }
+
+    private TestClient clientWithoutHello() throws IOException {
         TestClient client = new TestClient(port);
         clients.add(client);
         return client;

@@ -41,6 +41,29 @@ import java.util.UUID;
  * @author Brandon
  */
 public class ProtoUtil {
+    /**
+     * Create the message that starts a connection
+     * @param protocolVersion Protocol version of the sender
+     * @return PortoChatMessage
+     */
+    public static PortoChatMessage createHello(int protocolVersion) {
+        PortoChatMessage.Builder appMessage = PortoChatMessage.newBuilder();
+        appMessage.getHelloBuilder().setProtocolVersion(protocolVersion);
+        return appMessage.build();
+    }
+
+    /**
+     * Create an IncompatibleVersion error
+     * @param protocolVersion Protocol version of the server
+     * @return PortoChatMessage
+     */
+    public static PortoChatMessage createIncompatibleVersionError(int protocolVersion) {
+        PortoChatMessage.Builder appMessage = PortoChatMessage.newBuilder();
+        appMessage.getErrorMessageBuilder().setErrorType(ErrorMessage.ErrorType.IncompatibleVersion)
+                .setAdditionalMessage(Integer.toString(protocolVersion));
+        return appMessage.build();
+    }
+
     public static PortoChatMessage createChannelListRequest() {
         PortoChatMessage.Builder appMessage = PortoChatMessage.newBuilder();
         Request.Builder request = Request.newBuilder();

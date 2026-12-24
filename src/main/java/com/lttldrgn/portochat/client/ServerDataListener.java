@@ -88,6 +88,13 @@ public interface ServerDataListener {
     public void channelDoesNotExist(String channel);
 
     /**
+     * This method is called when the server uses another protocol version, so
+     * this client can't log in to it
+     * @param connection The connection to the server
+     */
+    public void incompatibleServer(ServerConnection connection);
+
+    /**
      * This method is called when the connection to the server has closed, for
      * example because the server shut down or the network dropped.
      * @param connection The connection that closed

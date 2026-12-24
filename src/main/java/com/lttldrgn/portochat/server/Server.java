@@ -26,6 +26,7 @@ import java.util.TimerTask;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import javax.crypto.SecretKey;
+import com.lttldrgn.portochat.common.Settings;
 import com.lttldrgn.portochat.common.User;
 import com.lttldrgn.portochat.common.Util;
 import com.lttldrgn.portochat.common.encryption.EncryptionManager;
@@ -146,6 +147,9 @@ public class Server {
             User user = userDatabase.getUserOfSocket(socket);
 
             if (defaultData instanceof ProtoMessage protoMessage) {
+                if (!event.isLocal() && !checkVersion(protoMessage, user, socket)) {
+                    return;
+                }
                 handleProtoMessage(protoMessage, user, socket, event.isLocal());
             } else {
                 logger.log(Level.WARNING, "Unhandled message: {0}", defaultData);
@@ -153,8 +157,36 @@ public class Server {
         }
     }
 
+    /**
+     * Makes sure a client's first message is a Hello with our protocol version.
+     * Otherwise the client is told and disconnected.
+     *
+     * @return true if the message should be handled
+     */
+    private boolean checkVersion(ProtoMessage protoMessage, User user, Socket socket) {
+        if (user != null && user.getVersionCheck() == User.VersionCheck.WAITING) {
+            // The version is 0 if this isn't a Hello, which means the client
+            // is from before there was a version check
+            int version = protoMessage.getMessage().getHello().getProtocolVersion();
+            if (version == Settings.PROTOCOL_VERSION) {
+                user.setVersionCheck(User.VersionCheck.ACCEPTED);
+            } else {
+                user.setVersionCheck(User.VersionCheck.REJECTED);
+                logger.log(Level.WARNING, "Rejecting {0} with protocol version {1}",
+                        new Object[]{user, version});
+                connection.writeLastData(socket, new ProtoMessage(
+                        ProtoUtil.createIncompatibleVersionError(Settings.PROTOCOL_VERSION)));
+            }
+        }
+        return user != null && user.getVersionCheck() == User.VersionCheck.ACCEPTED;
+    }
+
     private void handleProtoMessage(ProtoMessage protoMessage, User user, Socket socket, boolean local) {
         switch (protoMessage.getMessage().getApplicationMessageCase()) {
+            case HELLO:
+                connection.writeData(socket, new ProtoMessage(
+                        ProtoUtil.createHello(Settings.PROTOCOL_VERSION)));
+                break;
             case NOTIFICATION:
                 Notification notification = protoMessage.getMessage().getNotification();
                 if (notification != null) {

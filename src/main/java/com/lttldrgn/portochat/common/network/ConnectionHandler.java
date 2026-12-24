@@ -49,6 +49,8 @@ import com.lttldrgn.portochat.server.UserDatabase;
 public class ConnectionHandler {
 
     private static final Logger logger = Logger.getLogger(ConnectionHandler.class.getName());
+    /** Largest frame that fits the unsigned short length prefix */
+    static final int MAX_FRAME_LENGTH = 65535;
     private String name = "TCPSocket";
     
     private Socket clientSocket = null;
@@ -131,7 +133,24 @@ public class ConnectionHandler {
      * @param defaultData the data to be sent
      */
     public void writeData(Socket socket, DefaultData defaultData) {
+        writeData(socket, defaultData, false);
+    }
+
+    /**
+     * Writes a last message to the socket. The remote end then sees the end of
+     * the stream, and the connection is cleaned up once it closes its side.
+     * Closing the socket here instead could discard the message.
+     *
+     * @param socket The socket
+     * @param defaultData the data to be sent
+     */
+    public void writeLastData(Socket socket, DefaultData defaultData) {
+        writeData(socket, defaultData, true);
+    }
+
+    private void writeData(Socket socket, DefaultData defaultData, boolean last) {
         NetData netData = new NetData();
+        netData.last = last;
         netData.socket = socket;
         defaultData.populate();
         netData.data = defaultData.toByteArray();
@@ -412,6 +431,11 @@ public class ConnectionHandler {
                     user = userDatabase.getUserOfSocket(netData.socket);
                     try {
                         writeNetData(netData, user);
+                        if (netData.last) {
+                            netData.socket.shutdownOutput();
+                        }
+                    } catch (IOException ex) {
+                        reportError(user, Level.INFO, "Error ending output", ex);
                     } catch (RuntimeException ex) {
                         // drop this message but keep the thread alive, since
                         // it services every socket on the server
@@ -449,7 +473,12 @@ public class ConnectionHandler {
 
                 data = handler.processOutgoing(netData);
 
-                if (data != null) {
+                if (data != null && data.length > MAX_FRAME_LENGTH) {
+                    // The length prefix would be cut off, and the remote end
+                    // couldn't make sense of anything sent after this
+                    logger.log(Level.SEVERE, "Message of {0} bytes is too long, dropped",
+                            data.length);
+                } else if (data != null) {
                     try {
                         DataOutputStream dos = new DataOutputStream(
                                 netData.socket.getOutputStream());
@@ -525,6 +554,7 @@ public class ConnectionHandler {
         public Socket socket = null;
         public byte[] data = null;
         public boolean canBeEncrypted;
+        private boolean last = false;
         
         @Override
         public String toString() {

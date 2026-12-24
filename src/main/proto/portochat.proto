@@ -29,21 +29,120 @@ message PortoChatMessage {
         Request request = 8;
         Response response = 9;
         UserList userList = 10;
+        Hello hello = 11;
+        KeyPackageUpload keyPackageUpload = 12;
+        KeyPackageRequest keyPackageRequest = 13;
+        OpenDirectGroup openDirectGroup = 14;
+        CreateGroup createGroup = 15;
+        MembershipRequest membershipRequest = 16;
+        GroupCommit groupCommit = 17;
+        CommitResult commitResult = 18;
+        GroupWelcome groupWelcome = 19;
     }
+}
+
+// First message in both directions. The server answers a client's Hello with
+// its own, or with an IncompatibleVersion error.
+message Hello {
+    uint32 protocolVersion = 1;
 }
 
 message ChatMessage {
     string senderId = 1;
     string destinationId = 2;
     bool isChannel = 3;
+    // Plain text, readable by the server. To be removed once the client
+    // sends encryptedContent.
     string message = 4;
     bool isAction = 5;
+    bytes groupId = 6;
+    // A ChatContent encrypted for the members of the group
+    bytes encryptedContent = 7;
+}
+
+// The part of a chat message that only the group members can read
+message ChatContent {
+    string text = 1;
+    bool isAction = 2;
+}
+
+// End-to-end encryption (MLS, RFC 9420). Every channel and every direct
+// conversation is a group. The server picks the group ids and decides the order
+// of commits, but can't read the MLS data it passes on.
+
+// Client to server: single use key packages for adding this client to groups
+message KeyPackageUpload {
+    repeated bytes keyPackages = 1;
+}
+
+// Server to client: the server is running out of this client's key packages
+message KeyPackageRequest {
+    uint32 count = 1;
+}
+
+// Client to server: start an encrypted conversation with a user
+message OpenDirectGroup {
+    string userId = 1;
+}
+
+// What a group is used for
+message GroupTarget {
+    oneof Target {
+        string channel = 1;
+        string userId = 2; // the other user in a direct conversation
+    }
+}
+
+// Server to client: create the group as its first member
+message CreateGroup {
+    bytes groupId = 1;
+    GroupTarget target = 2;
+}
+
+// Server to a group member: make a commit that adds or removes a user
+message MembershipRequest {
+    bytes groupId = 1;
+    oneof Change {
+        MemberAdd add = 2;
+        MemberRemove remove = 3;
+    }
+}
+message MemberAdd {
+    string userName = 1;
+    bytes keyPackage = 2;
+}
+message MemberRemove {
+    string userName = 1;
+}
+
+// Client to server, which passes it on to the other members. The welcome is
+// only set towards the server.
+message GroupCommit {
+    bytes groupId = 1;
+    uint64 epoch = 2; // the epoch the commit was made in
+    bytes commit = 3;
+    bytes welcome = 4;
+}
+
+// Server to the client that made a commit
+message CommitResult {
+    bytes groupId = 1;
+    uint64 epoch = 2; // the epoch the commit was made in
+    bool accepted = 3;
+}
+
+// Server to a client that was added to a group
+message GroupWelcome {
+    bytes groupId = 1;
+    GroupTarget target = 2;
+    bytes welcome = 3;
 }
 
 message ErrorMessage {
     enum ErrorType {
         UserNameInUse = 0;
         ChannelDoesNotExist = 1;
+        IncompatibleVersion = 2;
     }
     ErrorType errorType = 1;
     string additionalMessage = 2;

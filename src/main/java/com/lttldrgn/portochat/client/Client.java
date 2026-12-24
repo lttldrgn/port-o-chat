@@ -948,6 +948,21 @@ public class Client extends JFrame implements ActionListener,
     }
 
     @Override
+    public void incompatibleServer(ServerConnection incompatibleConnection) {
+        SwingUtilities.invokeLater(() -> {
+            // Ignore a connection that was already replaced or closed by the user
+            if (connection == incompatibleConnection) {
+                disconnectFromServer();
+                String message = messages.getString("Client.msg.IncompatibleVersion");
+                statusPane.showMessage(message, null);
+                JOptionPane.showMessageDialog(this, message,
+                        messages.getString("Client.title.PortOChatDisconnected"),
+                        JOptionPane.ERROR_MESSAGE);
+            }
+        });
+    }
+
+    @Override
     public void serverConnectionLost(ServerConnection lostConnection) {
         SwingUtilities.invokeLater(() -> {
             // Ignore a connection that was already replaced or closed by the user

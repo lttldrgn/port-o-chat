@@ -16,6 +16,7 @@
  */
 package com.lttldrgn.portochat.client;
 
+import com.lttldrgn.portochat.common.Settings;
 import com.lttldrgn.portochat.common.User;
 import com.lttldrgn.portochat.common.encryption.EncryptionManager;
 import com.lttldrgn.portochat.common.network.ConnectionHandler;
@@ -70,6 +71,7 @@ public class ServerConnection {
         if (successful) {
             clientHandler = new ClientHandler();
             socket.addListener(clientHandler);
+            socket.writeData(new ProtoMessage(ProtoUtil.createHello(Settings.PROTOCOL_VERSION)));
             sendUserPublicKey();
         }
         return successful;
@@ -168,6 +170,7 @@ public class ServerConnection {
     private class ClientHandler implements NetListener {
         private final ResourceBundle messages = ResourceBundle.getBundle(
                 "portochat/resource/MessagesBundle", java.util.Locale.getDefault());
+        private boolean versionAccepted = false;
 
         @Override
         public void incomingMessage(NetEvent event) {
@@ -187,6 +190,13 @@ public class ServerConnection {
                         break;
                     case ERRORMESSAGE:
                         handleErrorMessage(protoMessage.getMessage().getErrorMessage());
+                        break;
+                    case HELLO:
+                        versionAccepted = (protoMessage.getMessage().getHello()
+                                .getProtocolVersion() == Settings.PROTOCOL_VERSION);
+                        if (!versionAccepted) {
+                            fireIncompatibleServer();
+                        }
                         break;
                     case NOTIFICATION:
                         handleNotification(protoMessage.getMessage().getNotification());
@@ -247,6 +257,9 @@ public class ServerConnection {
                     for (ServerDataListener listener : listeners) {
                         listener.channelDoesNotExist(errorMessage.getAdditionalMessage());
                     }
+                    break;
+                case IncompatibleVersion:
+                    fireIncompatibleServer();
                     break;
                 case UserNameInUse:
                     for (ServerDataListener listener : listeners) {
@@ -310,6 +323,11 @@ public class ServerConnection {
             }
         }
 
+        private void fireIncompatibleServer() {
+            logger.log(Level.WARNING, "The server uses another protocol version");
+            listeners.forEach((listener) -> listener.incompatibleServer(ServerConnection.this));
+        }
+
         private void handleChannelJoinPart(String userId, String channel, boolean joined) {
             for (ServerDataListener listener : listeners) {
                 listener.receiveChannelJoinPart(userId, channel, joined);
@@ -319,7 +337,12 @@ public class ServerConnection {
         private void handleRequest(Request request) {
             switch (request.getRequestType()) {
                 case SetServerSharedKey:
-                    setServerSecretKey(request);
+                    if (versionAccepted) {
+                        setServerSecretKey(request);
+                    } else {
+                        // A server from before there was a version check
+                        fireIncompatibleServer();
+                    }
                     break;
             }
         }

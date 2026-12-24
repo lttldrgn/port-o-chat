@@ -29,6 +29,9 @@ import java.util.UUID;
  * @author Mike
  */
 public class User {
+    /** Whether a client's protocol version has been checked */
+    public enum VersionCheck { WAITING, ACCEPTED, REJECTED }
+
     private String id;
     private String name = null;
     private String host = null;
@@ -37,6 +40,8 @@ public class User {
     private SecretKey secretKey = null;
     private PublicKey clientPublicKey = null;
     private List<BufferHandler> handlers = null;
+    // only used by the client's own thread
+    private VersionCheck versionCheck = VersionCheck.WAITING;
     
     /**
      * User constructor
@@ -100,6 +105,14 @@ public class User {
 
     public void setClientPublicKey(PublicKey clientPublicKey) {
         this.clientPublicKey = clientPublicKey;
+    }
+
+    public VersionCheck getVersionCheck() {
+        return versionCheck;
+    }
+
+    public void setVersionCheck(VersionCheck versionCheck) {
+        this.versionCheck = versionCheck;
     }
 
     public long getLastSeen() {
