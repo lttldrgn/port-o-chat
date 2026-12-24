@@ -17,24 +17,44 @@
 package com.lttldrgn.portochat.client;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.lttldrgn.portochat.common.Settings;
+import com.lttldrgn.portochat.common.User;
 import com.lttldrgn.portochat.common.protocol.ProtoMessage;
 import com.lttldrgn.portochat.common.protocol.ProtoUtil;
 import com.lttldrgn.portochat.proto.Portochat.PortoChatMessage;
 import com.lttldrgn.portochat.server.Server;
 import java.io.DataOutputStream;
+import java.io.File;
 import java.lang.reflect.Proxy;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class ServerConnectionTest {
+
+    /** Keeps test keys out of the real settings */
+    @TempDir
+    private Path directory;
 
     @Test
     void listenerIsToldWhenServerClosesConnection() throws Exception {
@@ -43,7 +63,7 @@ class ServerConnectionTest {
 
         InetAddress loopback = InetAddress.getLoopbackAddress();
         try (ServerSocket serverSocket = new ServerSocket(0, 1, loopback)) {
-            ServerConnection connection = new ServerConnection();
+            ServerConnection connection = new ServerConnection(directory);
             connection.addDataListener(listener);
             connection.connectToServer(loopback.getHostAddress(), serverSocket.getLocalPort());
             try {
@@ -62,7 +82,7 @@ class ServerConnectionTest {
 
         InetAddress loopback = InetAddress.getLoopbackAddress();
         try (ServerSocket serverSocket = new ServerSocket(0, 1, loopback)) {
-            ServerConnection connection = new ServerConnection();
+            ServerConnection connection = new ServerConnection(directory);
             connection.addDataListener(listener);
             connection.connectToServer(loopback.getHostAddress(), serverSocket.getLocalPort());
             try (Socket client = serverSocket.accept()) {
@@ -84,7 +104,7 @@ class ServerConnectionTest {
         Server server = new Server();
         assertTrue(server.bind(port));
         try {
-            ServerConnection connection = new ServerConnection();
+            ServerConnection connection = new ServerConnection(directory);
             connection.addDataListener(listenFor("handleServerConnection", loggedIn));
             connection.setUsername("realclient");
             connection.connectToServer(InetAddress.getLoopbackAddress().getHostAddress(), port);
@@ -95,6 +115,74 @@ class ServerConnectionTest {
             }
         } finally {
             server.shutdown();
+        }
+    }
+
+    @Test
+    void clientsChatThroughRealServer() throws Exception {
+        try (ChatServer server = new ChatServer()) {
+            ChatClient alice = server.connect("alice", "alice-files");
+            ChatClient bob = server.connect("bob", "bob-files");
+            alice.waitForUser("bob", true);
+
+            assertTrue(alice.sendTo("bob", "hi bob"));
+            assertEquals("alice: hi bob (null)", bob.nextEvent());
+            assertTrue(bob.sendTo("alice", "hi alice"));
+            assertEquals("bob: hi alice (null)", alice.nextEvent());
+
+            assertEquals("#e2e", alice.call("join", "#e2e"));
+            assertEquals("#e2e", bob.call("join", "#e2e"));
+            // Bob may not be in the group yet, then this has to wait
+            assertEquals("true", bob.call("sendToChannel", "#e2e", "hi all"));
+            assertEquals("bob: hi all (#e2e)", alice.nextEvent());
+
+            assertTrue(alice.sendTo("alice", "note to self"));
+            assertEquals("alice: note to self (null)", alice.nextEvent());
+        }
+    }
+
+    @Test
+    void returningUserIsOnlyTrustedWithTheSameKey() throws Exception {
+        try (ChatServer server = new ChatServer()) {
+            ChatClient alice = server.connect("alice", "alice-files");
+            ChatClient bob = server.connect("bob", "bob-files");
+            alice.waitForUser("bob", true);
+            assertTrue(alice.sendTo("bob", "one"));
+            assertEquals("alice: one (null)", bob.nextEvent());
+
+            bob.call("disconnect");
+            alice.waitForUser("bob", false);
+            bob = server.connect("bob", "bob-files");
+            alice.waitForUser("bob", true);
+            assertTrue(alice.sendTo("bob", "two"));
+            assertEquals("alice: two (null)", bob.nextEvent());
+
+            bob.call("disconnect");
+            alice.waitForUser("bob", false);
+            bob = server.connect("bob", "other-files");
+            alice.waitForUser("bob", true);
+            alice.sendTo("bob", "three");
+            assertEquals("not trusted: bob", alice.nextEvent());
+            assertFalse(alice.sendTo("bob", "four"));
+            assertNull(bob.call("event", "200"));
+        }
+    }
+
+    @Test
+    void nothingIsSentWithoutAnIdentity() throws Exception {
+        Files.writeString(directory.resolve("not-a-directory"), "");
+        Logger logger = Logger.getLogger("com.lttldrgn.portochat.client.mls");
+        logger.setLevel(Level.OFF);
+        try (ChatServer server = new ChatServer()) {
+            ChatClient alice = server.connect("alice", "not-a-directory");
+            ChatClient bob = server.connect("bob", "bob-files");
+            alice.waitForUser("bob", true);
+
+            assertEquals("encryption unavailable", alice.nextEvent());
+            assertFalse(alice.sendTo("bob", "secret"));
+            assertNull(bob.call("event", "200"));
+        } finally {
+            logger.setLevel(null);
         }
     }
 
@@ -114,11 +202,163 @@ class ServerConnectionTest {
         assertIncompatible(ProtoUtil.createSetServerSharedKey(new byte[]{1, 2, 3}));
     }
 
-    private static void assertIncompatible(PortoChatMessage reply) throws Exception {
+    /** A real server with real clients */
+    private class ChatServer implements AutoCloseable {
+        private final Server server = new Server();
+        private final List<ChatClient> clients = new ArrayList<>();
+        private final int port;
+
+        ChatServer() throws Exception {
+            try (ServerSocket serverSocket = new ServerSocket(0)) {
+                port = serverSocket.getLocalPort();
+            }
+            assertTrue(server.bind(port));
+        }
+
+        ChatClient connect(String name, String files) throws Exception {
+            ChatClient client = new ChatClient(name, directory.resolve(files), port);
+            clients.add(client);
+            client.waitForUser(name, true);
+            return client;
+        }
+
+        @Override
+        public void close() throws Exception {
+            for (ChatClient client : clients) {
+                client.close();
+            }
+            server.shutdown();
+        }
+    }
+
+    /**
+     * Runs an {@link IsolatedClient} in its own class loader. Clients can't
+     * share a process otherwise, because the user list and the key for the
+     * connection to the server are singletons.
+     */
+    private static class ChatClient {
+        private final URLClassLoader loader;
+        private final Function<String[], String> client;
+
+        @SuppressWarnings("unchecked")
+        ChatClient(String name, Path files, int port) throws Exception {
+            List<URL> urls = new ArrayList<>();
+            for (String entry : System.getProperty("java.class.path").split(File.pathSeparator)) {
+                urls.add(Path.of(entry).toUri().toURL());
+            }
+            loader = new URLClassLoader(urls.toArray(new URL[0]), ClassLoader.getPlatformClassLoader());
+            client = (Function<String[], String>) loader.loadClass(IsolatedClient.class.getName())
+                    .getConstructor(String.class, Path.class, int.class)
+                    .newInstance(name, files, port);
+        }
+
+        String call(String... command) {
+            return client.apply(command);
+        }
+
+        boolean sendTo(String username, String text) {
+            return Boolean.parseBoolean(call("sendTo", username, text));
+        }
+
+        String nextEvent() {
+            return call("event", "10000");
+        }
+
+        void waitForUser(String username, boolean present) throws Exception {
+            String expected = Boolean.toString(present);
+            long end = System.currentTimeMillis() + 10000;
+            while (!expected.equals(call("knows", username)) && System.currentTimeMillis() < end) {
+                Thread.sleep(5);
+            }
+            assertEquals(expected, call("knows", username), username + " in user list");
+        }
+
+        void close() throws Exception {
+            call("disconnect");
+            loader.close();
+        }
+    }
+
+    /** Only uses JDK classes in its interface, so other class loaders can call it */
+    public static class IsolatedClient implements Function<String[], String> {
+        private final ServerConnection connection;
+        private boolean connected = true;
+        /** Received messages and warnings */
+        private final BlockingQueue<String> events = new LinkedBlockingQueue<>();
+        /** Names of channels whose user list has arrived */
+        private final BlockingQueue<String> channelLists = new LinkedBlockingQueue<>();
+
+        public IsolatedClient(String name, Path files, int port) throws Exception {
+            connection = new ServerConnection(files);
+            connection.setUsername(name);
+            connection.addDataListener((ServerDataListener) Proxy.newProxyInstance(
+                    ServerDataListener.class.getClassLoader(),
+                    new Class<?>[]{ServerDataListener.class},
+                    (proxy, method, args) -> {
+                        switch (method.getName()) {
+                            case "handleServerConnection" -> connection.sendUserListRequest();
+                            case "receiveChatMessage" -> events.add(
+                                    ((User) args[0]).getName() + ": " + args[2] + " (" + args[3] + ")");
+                            case "userListReceived" -> {
+                                if (!((String) args[1]).isEmpty()) {
+                                    channelLists.add((String) args[1]);
+                                }
+                            }
+                            case "userNotTrusted" -> events.add("not trusted: " + args[0]);
+                            case "encryptionUnavailable" -> events.add("encryption unavailable");
+                            default -> {
+                                // Not needed
+                            }
+                        }
+                        return null;
+                    }));
+            connection.connectToServer(InetAddress.getLoopbackAddress().getHostAddress(), port);
+        }
+
+        @Override
+        public String apply(String[] command) {
+            ServerDataStorage users = ServerDataStorage.getInstance();
+            String result = null;
+            switch (command[0]) {
+                case "knows" -> result = Boolean.toString(users.getUserByName(command[1]) != null);
+                case "sendTo" -> result = Boolean.toString(connection.sendMessage(
+                        users.getUserByName(command[1]).getId(), false, false, command[2]));
+                case "sendToChannel" -> result = Boolean.toString(
+                        connection.sendMessage(command[1], true, false, command[2]));
+                case "join" -> {
+                    // The reply shows that the server has handled the join
+                    connection.joinChannel(command[1]);
+                    connection.requestUsersInChannel(command[1]);
+                    result = poll(channelLists, 10000);
+                }
+                case "event" -> result = poll(events, Long.parseLong(command[1]));
+                case "disconnect" -> {
+                    if (connected) {
+                        connected = false;
+                        connection.disconnect();
+                    }
+                }
+                default -> throw new IllegalArgumentException(command[0]);
+            }
+            return result;
+        }
+
+        private static String poll(BlockingQueue<String> queue, long timeoutMillis) {
+            String result = null;
+            try {
+                result = queue.poll(timeoutMillis, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+            return result;
+        }
+    }
+
+    private void assertIncompatible(PortoChatMessage reply) throws Exception {
         CompletableFuture<Object> incompatible = new CompletableFuture<>();
         InetAddress loopback = InetAddress.getLoopbackAddress();
         try (ServerSocket serverSocket = new ServerSocket(0, 1, loopback)) {
-            ServerConnection connection = new ServerConnection();
+            ServerConnection connection = new ServerConnection(directory);
             connection.addDataListener(listenFor("incompatibleServer", incompatible));
             connection.connectToServer(loopback.getHostAddress(), serverSocket.getLocalPort());
             try (Socket client = serverSocket.accept()) {

@@ -88,6 +88,19 @@ public interface ServerDataListener {
     public void channelDoesNotExist(String channel);
 
     /**
+     * This method is called when a user has another encryption key than before,
+     * so it could be somebody else. Encrypted chat with the user is blocked.
+     * @param username Name of the user
+     */
+    public void userNotTrusted(String username);
+
+    /**
+     * This method is called when this user's encryption key can't be loaded.
+     * No messages can be sent or received.
+     */
+    public void encryptionUnavailable();
+
+    /**
      * This method is called when the server uses another protocol version, so
      * this client can't log in to it
      * @param connection The connection to the server

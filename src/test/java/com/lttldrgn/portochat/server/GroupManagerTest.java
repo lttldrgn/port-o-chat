@@ -599,7 +599,7 @@ class GroupManagerTest {
                 mls.commitRejected(id);
                 long epoch = mls.getEpoch(id);
                 MembershipChange change = request.hasAdd()
-                        ? mls.addMember(id, request.getAdd().getKeyPackage().toByteArray())
+                        ? mls.addMember(id, request.getAdd().getUserName(), request.getAdd().getKeyPackage().toByteArray())
                         : mls.removeMember(id, request.getRemove().getUserName());
                 if (change != null) {
                     pendingRequests.put(request.getGroupId(), request.getRequestId());

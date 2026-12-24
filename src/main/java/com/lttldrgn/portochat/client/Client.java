@@ -947,6 +947,33 @@ public class Client extends JFrame implements ActionListener,
         }
     }
 
+    private void showNotSent(ChatPane pane) {
+        if (pane != null) {
+            pane.showInfoMessage(messages.getString("Client.msg.MessageNotSent"), "disconnect");
+        }
+    }
+
+    @Override
+    public void userNotTrusted(String username) {
+        SwingUtilities.invokeLater(() -> {
+            String message = username + messages.getString("Client.msg.UserKeyChanged");
+            statusPane.showMessage(message, null);
+            ChatPane pane = chatPaneMap.get(username);
+            if (pane != null) {
+                pane.showInfoMessage(message, "disconnect");
+            }
+        });
+    }
+
+    @Override
+    public void encryptionUnavailable() {
+        SwingUtilities.invokeLater(() -> {
+            String message = messages.getString("Client.msg.EncryptionUnavailable");
+            statusPane.showMessage(message, null);
+            JOptionPane.showMessageDialog(this, message, getTitle(), JOptionPane.ERROR_MESSAGE);
+        });
+    }
+
     @Override
     public void incompatibleServer(ServerConnection incompatibleConnection) {
         SwingUtilities.invokeLater(() -> {
@@ -977,11 +1004,15 @@ public class Client extends JFrame implements ActionListener,
         boolean sent = true;
         if (connection != null) {
             if (isChannel) {
-                connection.sendMessage(recipient, isChannel, action, message);
+                if (!connection.sendMessage(recipient, isChannel, action, message)) {
+                    showNotSent(channelPaneMap.get(recipient));
+                }
             } else {
                 User user = serverData.getUserByName(recipient);
                 if (user != null) {
-                    connection.sendMessage(user.getId(), isChannel, action, message);
+                    if (!connection.sendMessage(user.getId(), isChannel, action, message)) {
+                        showNotSent(chatPaneMap.get(recipient));
+                    }
                 } else {
                     JOptionPane.showMessageDialog(this,
                             recipient + messages.getString("Client.msg.NotFoundInUserList"),

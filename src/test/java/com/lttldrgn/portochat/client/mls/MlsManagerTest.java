@@ -203,7 +203,7 @@ class MlsManagerTest {
         assertRejected("Malformed message",
                 bob.processCommit(GROUP, garbage));
         assertRejected("Malformed message",
-                bob.addMember(GROUP, garbage));
+                bob.addMember(GROUP, "carol", garbage));
         assertRejected("Malformed message",
                 bob.joinGroup(garbage));
     }
@@ -255,7 +255,7 @@ class MlsManagerTest {
     @Test
     void rejectedCommitChangesNothing() throws Exception {
         createGroupOfTwo();
-        alice.addMember(GROUP, carol.createKeyPackage());
+        alice.addMember(GROUP, "carol", carol.createKeyPackage());
         assertRejected("Another membership change is pending",
                 alice.removeMember(GROUP, "bob"));
         assertEquals("still here", text(bob.decrypt(GROUP, alice.encrypt(GROUP, bytes("still here")))));
@@ -273,7 +273,7 @@ class MlsManagerTest {
     void losingACommitRaceFollowsTheWinner() throws Exception {
         createGroupOfThree();
         MlsManager dave = client(MlsIdentity.generate("dave"));
-        MembershipChange winner = alice.addMember(GROUP, dave.createKeyPackage());
+        MembershipChange winner = alice.addMember(GROUP, "dave", dave.createKeyPackage());
         bob.removeMember(GROUP, "carol");
 
         bob.processCommit(GROUP, winner.commit());
@@ -292,18 +292,18 @@ class MlsManagerTest {
         alice.createGroup(GROUP);
 
         assertRejected("Untrusted key for bob",
-                alice.addMember(GROUP, bob.createKeyPackage()));
+                alice.addMember(GROUP, "bob", bob.createKeyPackage()));
 
         assertEquals(List.of(aliceIdentity.toMember()), alice.getMembers(GROUP));
         // The failed change isn't left pending
-        assertNotNull(alice.addMember(GROUP, carol.createKeyPackage()));
+        assertNotNull(alice.addMember(GROUP, "carol", carol.createKeyPackage()));
     }
 
     @Test
     void untrustedUserAddedBySomeoneElseIsRejected() throws Exception {
         bob = new MlsManager(bobIdentity, member -> !member.username().equals("carol"));
         createGroupOfTwo();
-        MembershipChange change = alice.addMember(GROUP, carol.createKeyPackage());
+        MembershipChange change = alice.addMember(GROUP, "carol", carol.createKeyPackage());
 
         assertRejected("Untrusted key for carol",
                 bob.processCommit(GROUP, change.commit()));
@@ -314,7 +314,7 @@ class MlsManagerTest {
     void joinerRejectsGroupWithUntrustedMember() throws Exception {
         bob = new MlsManager(bobIdentity, member -> !member.username().equals("alice"));
         alice.createGroup(GROUP);
-        MembershipChange change = alice.addMember(GROUP, bob.createKeyPackage());
+        MembershipChange change = alice.addMember(GROUP, "bob", bob.createKeyPackage());
 
         assertRejected("Untrusted key for alice",
                 bob.joinGroup(change.welcome()));
@@ -327,7 +327,7 @@ class MlsManagerTest {
         MlsManager impostor = client(MlsIdentity.generate("bob"));
 
         assertRejected("Duplicate member bob",
-                alice.addMember(GROUP, impostor.createKeyPackage()));
+                alice.addMember(GROUP, "bob", impostor.createKeyPackage()));
     }
 
     @Test
@@ -355,7 +355,7 @@ class MlsManagerTest {
         alice.createGroup(GROUP);
 
         assertRejected("Invalid key package",
-                alice.addMember(GROUP, keyPackage));
+                alice.addMember(GROUP, "bob", keyPackage));
     }
 
     @Test
@@ -387,9 +387,17 @@ class MlsManagerTest {
     }
 
     @Test
+    void keyPackageOfAnotherUserIsRejected() throws Exception {
+        alice.createGroup(GROUP);
+
+        assertRejected("Key package is not for bob",
+                alice.addMember(GROUP, "bob", carol.createKeyPackage()));
+    }
+
+    @Test
     void keyPackageOnlyWorksOnce() throws Exception {
         alice.createGroup(GROUP);
-        MembershipChange change = alice.addMember(GROUP, bob.createKeyPackage());
+        MembershipChange change = alice.addMember(GROUP, "bob", bob.createKeyPackage());
         bob.joinGroup(change.welcome());
         bob.leaveGroup(GROUP);
 
@@ -437,9 +445,13 @@ class MlsManagerTest {
         add(alice, carol, bob);
     }
 
-    private static void add(MlsManager committer, MlsManager joiner, MlsManager... others)
+    private String name(MlsManager client) {
+        return (client == bob ? "bob" : "carol");
+    }
+
+    private void add(MlsManager committer, MlsManager joiner, MlsManager... others)
             throws Exception {
-        MembershipChange change = committer.addMember(GROUP, joiner.createKeyPackage());
+        MembershipChange change = committer.addMember(GROUP, name(joiner), joiner.createKeyPackage());
         for (MlsManager other : others) {
             assertTrue(other.processCommit(GROUP, change.commit()));
         }

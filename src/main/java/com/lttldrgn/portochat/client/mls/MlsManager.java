@@ -67,8 +67,8 @@ import org.bouncycastle.mls.protocol.Group;
  * Failures are logged and reported by returning null or false. Always check
  * the result: a null from encrypt must never lead to sending the plain text.
  *
- * Group state is only kept in memory. Not thread safe: make all calls from one
- * thread.
+ * Group state is only kept in memory. Not thread safe: EncryptedChat only calls
+ * this while holding its own lock.
  */
 public class MlsManager {
 
@@ -228,23 +228,27 @@ public class MlsManager {
      * Prepares adding a member. Nothing changes until {@link #commitAccepted}.
      *
      * @param groupId The id of the group
+     * @param username The name of the user to add
      * @param keyPackageMessage The new member's key package
      *
-     * @return The messages to send (null if the key package is invalid, or the
-     *         user isn't trusted or is already in the group)
+     * @return The messages to send (null if the key package is invalid or for
+     *         another user, or the user isn't trusted or is already in the group)
      */
-    public MembershipChange addMember(byte[] groupId, byte[] keyPackageMessage) {
+    public MembershipChange addMember(byte[] groupId, String username, byte[] keyPackageMessage) {
         MembershipChange change = null;
         GroupState state = state(groupId);
         MLSMessage message = decode(keyPackageMessage, WireFormat.mls_key_package);
         if (state != null && message != null) {
             try {
                 KeyPackage keyPackage = message.keyPackage;
-                if (keyPackage.getSuite().getSuiteID() == SUITE.getSuiteID()
-                        && keyPackage.verify()) {
-                    change = commit(state, Proposal.add(keyPackage));
-                } else {
+                MlsMember member = toMember(keyPackage.getLeafNode());
+                if (keyPackage.getSuite().getSuiteID() != SUITE.getSuiteID()
+                        || !keyPackage.verify()) {
                     logger.log(Level.WARNING, "Invalid key package");
+                } else if (member == null || !member.username().equals(username)) {
+                    logger.log(Level.WARNING, "Key package is not for {0}", username);
+                } else {
+                    change = commit(state, Proposal.add(keyPackage));
                 }
             } catch (Exception ex) {
                 logger.log(Level.WARNING, "Invalid key package", ex);

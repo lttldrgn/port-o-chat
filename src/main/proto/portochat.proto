@@ -52,10 +52,8 @@ message ChatMessage {
     string senderId = 1;
     string destinationId = 2;
     bool isChannel = 3;
-    // Plain text, readable by the server. To be removed once the client
-    // sends encryptedContent.
-    string message = 4;
-    bool isAction = 5;
+    // Were the plain text and isAction, which the server must not see
+    reserved 4, 5;
     bytes groupId = 6;
     // A ChatContent encrypted for the members of the group
     bytes encryptedContent = 7;

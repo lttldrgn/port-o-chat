@@ -473,44 +473,6 @@ public class Server {
             return;
         }
 
-        if (!chatMessage.getGroupId().isEmpty()) {
-            handleEncryptedChatMessage(chatMessage, socket, user);
-            return;
-        }
-
-        // Use the sender from the socket rather than trusting the message.
-        ProtoMessage protoMessage = new ProtoMessage(ProtoUtil.createChatMessage(
-                user.getId(),
-                chatMessage.getDestinationId(),
-                chatMessage.getIsChannel(),
-                chatMessage.getMessage(),
-                chatMessage.getIsAction()));
-        if (chatMessage.getIsChannel()) {
-            String channel = chatMessage.getDestinationId();
-            // Only this user's own thread changes their channel membership,
-            // so the channel can't go away after this check
-            if (channelDatabase.isUserInChannel(channel, user)) {
-                // Send to all other users in channel
-                sendToChannelUsers(channel, user, protoMessage);
-            } else if (channelDatabase.channelExists(channel)) {
-                logger.log(Level.WARNING, "Ignoring message from {0} to {1}, not in channel",
-                        new Object[]{user, channel});
-            } else {
-                ProtoMessage doesNotExist = new ProtoMessage(ProtoUtil.createChannelDoesNotExistError(channel));
-                connection.writeData(socket, doesNotExist);
-            }
-        } else {
-            // direct user message
-            Socket toUserSocket = userDatabase.getSocketByUserId(chatMessage.getDestinationId());
-            if (toUserSocket != null) {
-                connection.writeData(toUserSocket, protoMessage);
-            } else {
-                sendUserDoesNotExist(chatMessage.getDestinationId(), socket);
-            }
-        }
-    }
-
-    private void handleEncryptedChatMessage(ChatMessage chatMessage, Socket socket, User user) {
         if (!groupManager.relayChat(user, chatMessage)) {
             String destination = chatMessage.getDestinationId();
             if (chatMessage.getIsChannel() && !channelDatabase.channelExists(destination)) {

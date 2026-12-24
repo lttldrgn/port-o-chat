@@ -27,8 +27,11 @@ import java.io.IOException;
 import java.net.ServerSocket;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -103,7 +106,7 @@ class ServerIntegrationTest {
         TestClient alice = registeredClient("alice");
         TestClient bob = registeredClient("bob");
 
-        alice.send(ProtoUtil.createChatMessage("spoofed", bob.id, false, "hi bob", false));
+        alice.sendTo(bob, "hi bob");
 
         PortoChatMessage received = bob.waitFor(PortoChatMessage::hasChatMessage);
         assertEquals(alice.id, received.getChatMessage().getSenderId());
@@ -116,8 +119,9 @@ class ServerIntegrationTest {
         String channel = uniqueName("#chan");
         alice.join(channel);
         bob.join(channel);
+        bob.waitForGroup(channel);
 
-        alice.send(ProtoUtil.createChatMessage("spoofed", channel, true, "hi channel", false));
+        alice.sendToChannel(channel, "hi channel");
 
         PortoChatMessage received = bob.waitFor(PortoChatMessage::hasChatMessage);
         assertEquals(alice.id, received.getChatMessage().getSenderId());
@@ -129,11 +133,13 @@ class ServerIntegrationTest {
         TestClient unnamed = client();
         TestClient alice = registeredClient("alice");
 
-        unnamed.send(ProtoUtil.createChatMessage("", bob.id, false, "who am I", false));
+        alice.sendTo(bob, "from alice");
+        unnamed.sendChat(bob.id, false, alice.waitForGroup(bob.id), "who am I");
         unnamed.sync();
-        alice.send(ProtoUtil.createChatMessage("", bob.id, false, "from alice", false));
+        alice.sendTo(bob, "alice again");
 
         assertEquals("from alice", bob.nextChatText());
+        assertEquals("alice again", bob.nextChatText());
     }
 
     @Test
@@ -147,7 +153,7 @@ class ServerIntegrationTest {
         fakeBob.setHost("127.0.0.1");
         alice.send(ProtoUtil.createUserConnectionStatus(fakeBob, false));
         alice.sync();
-        alice.send(ProtoUtil.createChatMessage("", bob.id, false, "still there?", false));
+        alice.sendTo(bob, "still there?");
 
         assertEquals("still there?", bob.nextChatText());
     }
@@ -156,7 +162,7 @@ class ServerIntegrationTest {
     void messageToMissingUserReportsMissingUser() throws Exception {
         TestClient alice = registeredClient("alice");
 
-        alice.send(ProtoUtil.createChatMessage("", "no-such-id", false, "hello?", false));
+        alice.sendChat("no-such-id", false, ByteString.copyFromUtf8("no-such-group"), "hello?");
 
         PortoChatMessage error = alice.waitFor(m -> m.hasNotification()
                 && m.getNotification().hasUserDoesNotExist());
@@ -171,10 +177,11 @@ class ServerIntegrationTest {
         String channel = uniqueName("#chan");
         alice.join(channel);
         bob.join(channel);
+        bob.waitForGroup(channel);
 
-        carol.send(ProtoUtil.createChatMessage("", channel, true, "intruder", false));
+        carol.sendChat(channel, true, alice.waitForGroup(channel), "intruder");
         carol.sync();
-        alice.send(ProtoUtil.createChatMessage("", channel, true, "member", false));
+        alice.sendToChannel(channel, "member");
 
         // the outgoing queue is first in first out, so the intruder message
         // would have arrived first
@@ -189,9 +196,10 @@ class ServerIntegrationTest {
         alice.join(channel);
         bob.join(channel);
         bob.join(channel);
+        bob.waitForGroup(channel);
 
-        alice.send(ProtoUtil.createChatMessage("", channel, true, "once", false));
-        alice.send(ProtoUtil.createChatMessage("", channel, true, "end", false));
+        alice.sendToChannel(channel, "once");
+        alice.sendToChannel(channel, "end");
 
         assertEquals("once", bob.nextChatText());
         assertEquals("end", bob.nextChatText());
@@ -218,11 +226,11 @@ class ServerIntegrationTest {
                 thread.join();
             }
             for (TestClient joiner : joiners) {
-                joiner.sync();
+                joiner.waitForGroup(channel);
             }
 
             TestClient sender = joiners.get(0);
-            sender.send(ProtoUtil.createChatMessage("", channel, true, "message " + i, false));
+            sender.sendToChannel(channel, "message " + i);
             for (TestClient receiver : joiners.subList(1, joiners.size())) {
                 assertEquals("message " + i, receiver.nextChatText(),
                         receiver.name + " missing from " + channel);
@@ -246,7 +254,7 @@ class ServerIntegrationTest {
                 for (int r = 0; r < rounds; r++) {
                     String channel = channelPrefix + (r % 3);
                     client.send(ProtoUtil.createChannelJoinRequest(channel));
-                    client.send(ProtoUtil.createChatMessage("", channel, true, "spam " + r, false));
+                    client.sendChat(channel, true, ByteString.copyFromUtf8("group"), "spam " + r);
                     client.send(ProtoUtil.createChannelPartNotification(channel, client.id));
                 }
             }));
@@ -300,7 +308,7 @@ class ServerIntegrationTest {
 
         alice.sendRawFrame(new byte[0]);
         alice.sync();
-        alice.send(ProtoUtil.createChatMessage("", bob.id, false, "after empty", false));
+        alice.sendTo(bob, "after empty");
 
         assertEquals("after empty", bob.nextChatText());
     }
@@ -371,8 +379,8 @@ class ServerIntegrationTest {
         TestClient alice = registeredClient("alice");
         TestClient bob = registeredClient("bob");
 
-        alice.send(ProtoUtil.createChatMessage(alice.id, bob.id, false, "x".repeat(70000), false));
-        alice.send(ProtoUtil.createChatMessage(alice.id, bob.id, false, "short", false));
+        alice.sendTo(bob, "x".repeat(70000));
+        alice.sendTo(bob, "short");
 
         assertEquals("short", bob.nextChatText());
     }
@@ -381,8 +389,8 @@ class ServerIntegrationTest {
     void groupMessagesTravelBetweenClients() throws Exception {
         // The MLS data is opaque to the server, so any bytes will do
         ByteString data = ByteString.copyFromUtf8("opaque");
-        TestClient alice = registeredClient("alice");
-        TestClient bob = registeredClient("bob");
+        TestClient alice = manualClient("alice");
+        TestClient bob = manualClient("bob");
         for (TestClient client : List.of(alice, bob)) {
             client.send(ProtoUtil.createKeyPackageUpload(List.of(data, data, data, data)));
             client.sync();
@@ -415,7 +423,7 @@ class ServerIntegrationTest {
         ByteString data = ByteString.copyFromUtf8("opaque");
         String channel = uniqueName("#encrypted");
         List<TestClient> all = List.of(
-                registeredClient("alice"), registeredClient("bob"), registeredClient("carol"));
+                manualClient("alice"), manualClient("bob"), manualClient("carol"));
         TestClient alice = all.get(0);
         long epoch = 0;
         for (TestClient client : all) {
@@ -441,18 +449,6 @@ class ServerIntegrationTest {
                 ByteString.copyFromUtf8("commit"), welcome));
         assertTrue(client.waitFor(PortoChatMessage::hasCommitResult).getCommitResult().getAccepted());
         return request;
-    }
-
-    @Test
-    void encryptedMessageToMissingUserReportsMissingUser() throws Exception {
-        TestClient alice = registeredClient("alice");
-
-        alice.send(ProtoUtil.createEncryptedChatMessage(alice.id, "missing", false,
-                ByteString.copyFromUtf8("group"), ByteString.copyFromUtf8("opaque")));
-
-        PortoChatMessage reply = alice.waitFor(m -> m.hasNotification()
-                && m.getNotification().hasUserDoesNotExist());
-        assertEquals("missing", reply.getNotification().getUserDoesNotExist().getUser().getId());
     }
 
     @Test
@@ -512,27 +508,120 @@ class ServerIntegrationTest {
 
     private TestClient registeredClient(String namePrefix) throws Exception {
         TestClient client = client();
+        client.answersRequests = true;
+        client.register(uniqueName(namePrefix));
+        client.uploadKeyPackages(10);
+        client.sync();
+        return client;
+    }
+
+    /** Creates a client that leaves the handling of groups to the test */
+    private TestClient manualClient(String namePrefix) throws Exception {
+        TestClient client = client();
         client.register(uniqueName(namePrefix));
         return client;
     }
 
     /**
-     * Minimal client that records every message the server sends it
+     * Minimal client that records every message the server sends it. It can
+     * take part in groups, but only with stand-ins for the MLS data, which the
+     * server can't tell apart. A welcome holds the epoch it leads to.
      */
     private static class TestClient {
         private final ConnectionHandler connection = new ConnectionHandler("TestClient");
         private final BlockingQueue<PortoChatMessage> inbox = new LinkedBlockingQueue<>();
         private String name;
         private String id;
+        private volatile boolean answersRequests = false;
+        /** Group ids by channel or user id, once other members can be reached */
+        private final Map<String, ByteString> groups = new ConcurrentHashMap<>();
+        private final Map<ByteString, String> targets = new ConcurrentHashMap<>();
+        private final Map<ByteString, Long> epochs = new ConcurrentHashMap<>();
 
         TestClient(int port) throws IOException {
             connection.addListener(event -> {
                 if (event.getData() instanceof ProtoMessage protoMessage
                         && protoMessage.getMessage() != null) {
+                    if (answersRequests) {
+                        handleGroupMessage(protoMessage.getMessage());
+                    }
                     inbox.add(protoMessage.getMessage());
                 }
             });
             connection.connect("127.0.0.1", port);
+        }
+
+        private void handleGroupMessage(PortoChatMessage message) {
+            switch (message.getApplicationMessageCase()) {
+                case KEYPACKAGEREQUEST -> uploadKeyPackages(message.getKeyPackageRequest().getCount());
+                case CREATEGROUP -> {
+                    CreateGroup created = message.getCreateGroup();
+                    epochs.put(created.getGroupId(), 0L);
+                    if (created.getTarget().hasChannel()) {
+                        groups.put(created.getTarget().getChannel(), created.getGroupId());
+                    } else {
+                        // Not ready until the other user is in it
+                        targets.put(created.getGroupId(), created.getTarget().getUserId());
+                    }
+                }
+                case GROUPWELCOME -> {
+                    GroupWelcome welcome = message.getGroupWelcome();
+                    epochs.put(welcome.getGroupId(), Long.valueOf(welcome.getWelcome().toStringUtf8()));
+                    groups.put(welcome.getTarget().hasChannel() ? welcome.getTarget().getChannel()
+                            : welcome.getTarget().getUserId(), welcome.getGroupId());
+                }
+                case MEMBERSHIPREQUEST -> {
+                    MembershipRequest request = message.getMembershipRequest();
+                    long epoch = epochs.get(request.getGroupId());
+                    send(ProtoUtil.createGroupCommit(request.getGroupId(), request.getRequestId(),
+                            epoch, ByteString.copyFromUtf8("commit"), request.hasAdd()
+                                    ? ByteString.copyFromUtf8(Long.toString(epoch + 1)) : null));
+                }
+                case COMMITRESULT -> {
+                    ByteString groupId = message.getCommitResult().getGroupId();
+                    if (message.getCommitResult().getAccepted()) {
+                        epochs.merge(groupId, 1L, Long::sum);
+                        if (targets.containsKey(groupId)) {
+                            groups.put(targets.get(groupId), groupId);
+                        }
+                    }
+                }
+                case GROUPCOMMIT -> epochs.merge(message.getGroupCommit().getGroupId(), 1L, Long::sum);
+                default -> {
+                    // Not about groups
+                }
+            }
+        }
+
+        void uploadKeyPackages(int count) {
+            send(ProtoUtil.createKeyPackageUpload(
+                    Collections.nCopies(count, ByteString.copyFromUtf8("key package"))));
+        }
+
+        /** Waits until this client is in the group of a channel or user id */
+        ByteString waitForGroup(String target) throws InterruptedException {
+            long end = System.currentTimeMillis() + TIMEOUT_MILLIS;
+            while (!groups.containsKey(target) && System.currentTimeMillis() < end) {
+                Thread.sleep(2);
+            }
+            ByteString group = groups.get(target);
+            return group != null ? group : fail(name + " is not in a group for " + target);
+        }
+
+        void sendTo(TestClient other, String text) throws InterruptedException {
+            if (!groups.containsKey(other.id)) {
+                send(ProtoUtil.createOpenDirectGroup(other.id));
+            }
+            sendChat(other.id, false, waitForGroup(other.id), text);
+        }
+
+        void sendToChannel(String channel, String text) throws InterruptedException {
+            sendChat(channel, true, waitForGroup(channel), text);
+        }
+
+        void sendChat(String destination, boolean isChannel, ByteString groupId, String text) {
+            send(ProtoUtil.createEncryptedChatMessage("spoofed", destination, isChannel, groupId,
+                    ByteString.copyFromUtf8(text)));
         }
 
         void send(PortoChatMessage message) {
@@ -585,7 +674,8 @@ class ServerIntegrationTest {
         }
 
         String nextChatText() throws InterruptedException {
-            return waitFor(PortoChatMessage::hasChatMessage).getChatMessage().getMessage();
+            return waitFor(PortoChatMessage::hasChatMessage).getChatMessage()
+                    .getEncryptedContent().toStringUtf8();
         }
 
         /**

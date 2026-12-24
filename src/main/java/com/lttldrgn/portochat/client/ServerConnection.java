@@ -16,6 +16,11 @@
  */
 package com.lttldrgn.portochat.client;
 
+import com.lttldrgn.portochat.client.mls.EncryptedChat;
+import com.lttldrgn.portochat.client.mls.EncryptedChat.ReceivedMessage;
+import com.lttldrgn.portochat.client.mls.IdentityStore;
+import com.lttldrgn.portochat.client.mls.KnownKeys;
+import com.lttldrgn.portochat.client.mls.MlsIdentity;
 import com.lttldrgn.portochat.common.Settings;
 import com.lttldrgn.portochat.common.User;
 import com.lttldrgn.portochat.common.encryption.EncryptionManager;
@@ -36,7 +41,9 @@ import com.lttldrgn.portochat.proto.Portochat.Request;
 import com.lttldrgn.portochat.proto.Portochat.StringList;
 import com.lttldrgn.portochat.proto.Portochat.UserList;
 import java.io.IOException;
+import java.nio.file.Path;
 import java.util.List;
+import java.util.Locale;
 import java.util.ResourceBundle;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.logging.Level;
@@ -58,13 +65,28 @@ public class ServerConnection {
     private String userId = null;
     private EncryptionManager encryptionManager = null;
 
+    private final Path settingsDirectory;
+    private String serverName = null;
+    // null until the server has accepted the user name
+    private volatile EncryptedChat encryptedChat = null;
+
     public ServerConnection() {
+        this(ClientSettings.DIRECTORY);
+    }
+
+    /**
+     * @param settingsDirectory Where to keep the encryption keys
+     */
+    public ServerConnection(Path settingsDirectory) {
+        this.settingsDirectory = settingsDirectory;
         encryptionManager = EncryptionManager.getInstance();
     }
 
     public boolean connectToServer(String serverAddress, int port)
             throws IOException {
         boolean successful;
+        encryptedChat = null;
+        serverName = serverAddress.toLowerCase(Locale.ROOT) + ":" + port;
         socket = new ConnectionHandler("Client");
         successful = socket.connect(serverAddress, port);
 
@@ -78,6 +100,7 @@ public class ServerConnection {
     }
 
     public void disconnect() {
+        encryptedChat = null;
         socket.disconnect();
         socket.removeListener(clientHandler);
         socket = null;
@@ -111,19 +134,29 @@ public class ServerConnection {
     }
 
     /**
-     * Sends a message to the defined recipient
+     * Encrypts a message and sends it to the defined recipient
      *
      * @param recipientId Person or channel the message is being sent to
      * @param isChannel Parameter should be true if the recipient is a channel
      * @param action True if this is an action message
      * @param message Message being sent
+     *
+     * @return false if the message can't be sent
      */
-    public void sendMessage(String recipientId, boolean isChannel, boolean action, String message) {
-        // id is unknown until the server confirms the user name; the server
-        // fills in the sender either way
-        String senderId = (userId != null ? userId : "");
-        ProtoMessage chatMessage = new ProtoMessage(ProtoUtil.createChatMessage(senderId, recipientId, isChannel, message, action));
-        socket.writeData(chatMessage);
+    public boolean sendMessage(String recipientId, boolean isChannel, boolean action, String message) {
+        EncryptedChat chat = encryptedChat;
+        boolean sent = false;
+        if (!isChannel && recipientId.equals(userId)) {
+            // Messages to oneself don't need the server
+            User self = ServerDataStorage.getInstance().getUserById(userId);
+            if (self != null) {
+                listeners.forEach((listener) -> listener.receiveChatMessage(self, action, message, null));
+                sent = true;
+            }
+        } else if (chat != null) {
+            sent = chat.send(recipientId, isChannel, action, message);
+        }
+        return sent;
     }
 
     public void sendUserListRequest() {
@@ -133,12 +166,20 @@ public class ServerConnection {
     }
 
     public void joinChannel(String channel) {
+        EncryptedChat chat = encryptedChat;
+        if (chat != null) {
+            chat.channelJoined(channel);
+        }
         Portochat.PortoChatMessage request = ProtoUtil.createChannelJoinRequest(channel);
         ProtoMessage protoMessage = new ProtoMessage(request);
         socket.writeData(protoMessage);
     }
 
     public void partChannel(String channel) {
+        EncryptedChat chat = encryptedChat;
+        if (chat != null) {
+            chat.channelParted(channel);
+        }
         // id is unknown until the server confirms the user name; the server
         // uses the connection's user either way
         String senderId = (userId != null ? userId : "");
@@ -221,6 +262,17 @@ public class ServerConnection {
                         ProtoMessage pongMessage = new ProtoMessage(ProtoUtil.createPong(time));
                         socket.writeData(pongMessage);
                         break;
+                    case KEYPACKAGEREQUEST:
+                    case CREATEGROUP:
+                    case GROUPWELCOME:
+                    case MEMBERSHIPREQUEST:
+                    case COMMITRESULT:
+                    case GROUPCOMMIT:
+                        EncryptedChat chat = encryptedChat;
+                        if (chat != null) {
+                            chat.handle(protoMessage.getMessage());
+                        }
+                        break;
                     case PONG:
                         long pingTime = protoMessage.getMessage().getPong().getTimestamp();
                         logger.log(Level.INFO, "{0}{1}{2}", new Object[]{messages.getString("ServerConnection.msg.ServerLag"), System.currentTimeMillis() - pingTime, messages.getString("ServerConnection.msg.Ms")});
@@ -241,12 +293,17 @@ public class ServerConnection {
         }
 
         private void handleChatMessage(ChatMessage message) {
-            String channel = message.getIsChannel() ? message.getDestinationId() : null;
-            User sender = ServerDataStorage.getInstance().getUserById(message.getSenderId());
-            if (sender != null) {
+            EncryptedChat chat = encryptedChat;
+            ReceivedMessage received = (chat != null ? chat.receive(message) : null);
+            if (received != null) {
+                // The name comes from the signature. The sender id in the
+                // message is only what the server says.
+                User known = ServerDataStorage.getInstance().getUserByName(received.sender());
+                User sender = (known != null ? known : new User());
+                sender.setName(received.sender());
                 for (ServerDataListener listener : listeners) {
                     listener.receiveChatMessage(sender,
-                            message.getIsAction(), message.getMessage(), channel);
+                            received.isAction(), received.text(), received.channel());
                 }
             }
         }
@@ -300,10 +357,12 @@ public class ServerConnection {
                         ServerDataStorage.getInstance().addUser(user);
                     } else {
                         ServerDataStorage.getInstance().removeUser(user.getId());
+                        forgetUser(user.getId());
                     }
                     break;
                 case USERDOESNOTEXIST:
                     User nonExistent = ProtoUtil.convertToUser(notification.getUserDoesNotExist().getUser());
+                    forgetUser(nonExistent.getId());
                     String missingName = nonExistent.getName();
                     if (missingName.isEmpty()) {
                         // server only knows the id, so look up the name locally
@@ -316,11 +375,51 @@ public class ServerConnection {
                     break;
                 case USERNAMESET:
                     userId = notification.getUserNameSet().getId();
+                    // Has to be there before the listeners join channels
+                    EncryptedChat chat = createEncryptedChat(notification.getUserNameSet().getName());
+                    encryptedChat = chat;
                     for (ServerDataListener listener : listeners) {
                         listener.handleServerConnection(notification.getUserNameSet().getName(), true);
                     }
+                    if (chat != null) {
+                        chat.start();
+                    } else {
+                        listeners.forEach(ServerDataListener::encryptionUnavailable);
+                    }
                     break;
             }
+        }
+
+        private void forgetUser(String id) {
+            EncryptedChat chat = encryptedChat;
+            if (chat != null) {
+                chat.userGone(id);
+            }
+        }
+
+        /** Returns null if the user's identity can't be loaded */
+        private EncryptedChat createEncryptedChat(String name) {
+            EncryptedChat chat = null;
+            MlsIdentity identity = new IdentityStore(settingsDirectory).loadOrCreate(name);
+            if (identity != null) {
+                chat = new EncryptedChat(identity,
+                        new KnownKeys(settingsDirectory.resolve("known-keys"), serverName),
+                        this::findUsername,
+                        (message) -> {
+                            ConnectionHandler current = socket;
+                            if (current != null) {
+                                current.writeData(new ProtoMessage(message));
+                            }
+                        },
+                        (untrusted) -> listeners.forEach(
+                                (listener) -> listener.userNotTrusted(untrusted)));
+            }
+            return chat;
+        }
+
+        private String findUsername(String id) {
+            User user = ServerDataStorage.getInstance().getUserById(id);
+            return (user != null ? user.getName() : null);
         }
 
         private void fireIncompatibleServer() {
