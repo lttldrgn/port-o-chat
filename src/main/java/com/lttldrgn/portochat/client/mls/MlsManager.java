@@ -89,6 +89,8 @@ public class MlsManager {
     private final List<OwnKeyPackage> unusedKeyPackages = new ArrayList<>();
 
     /**
+     * Creates a manager that is not in any group
+     *
      * @param identity The identity to use in every group
      * @param verifier Checks members before they are accepted into a group
      */
@@ -96,6 +98,13 @@ public class MlsManager {
         this(identity, verifier, System::nanoTime);
     }
 
+    /**
+     * Lets tests control the time
+     *
+     * @param identity The identity to use in every group
+     * @param verifier Checks members before they are accepted into a group
+     * @param nanoClock Returns the current time like System.nanoTime
+     */
     MlsManager(MlsIdentity identity, MemberVerifier verifier, LongSupplier nanoClock) {
         this.identity = identity;
         this.verifier = verifier;
@@ -121,7 +130,13 @@ public class MlsManager {
     public record DecryptedMessage(MlsMember sender, byte[] content) {
     }
 
-    /** A published key package and the private keys needed to join with it */
+    /**
+     * A published key package and the private keys needed to join with it
+     *
+     * @param keyPackage The published part
+     * @param initKey The private key for reading a welcome
+     * @param leafKey The key pair for the first place in the group
+     */
     private record OwnKeyPackage(KeyPackage keyPackage, byte[] initKey,
             AsymmetricCipherKeyPair leafKey) {
     }
@@ -134,6 +149,11 @@ public class MlsManager {
         private Group pending = null; // result of our own unconfirmed commit
         private final Deque<OldEpoch> oldEpochs = new ArrayDeque<>();
 
+        /**
+         * Creates the state of a group this client just created or joined
+         *
+         * @param group The group in its current epoch
+         */
         GroupState(Group group) {
             current = group;
         }
@@ -413,6 +433,8 @@ public class MlsManager {
     }
 
     /**
+     * Checks whether this client is in a group
+     *
      * @param groupId The id of the group
      *
      * @return true if this client is in the group
@@ -422,9 +444,12 @@ public class MlsManager {
     }
 
     /**
+     * Gets the members of a group
+     *
      * @param groupId The id of the group
      *
-     * @return The current members, including this client (null if not in the group)
+     * @return The current members, including this client (null if not in the
+     *         group)
      */
     public List<MlsMember> getMembers(byte[] groupId) {
         GroupState state = state(groupId);
@@ -432,10 +457,12 @@ public class MlsManager {
     }
 
     /**
+     * Gets how far a group has progressed
+     *
      * @param groupId The id of the group
      *
-     * @return The current epoch, which goes up with every membership change
-     *         (-1 if not in the group)
+     * @return The current epoch, which goes up with every membership change (-1 if
+     *         not in the group)
      */
     public long getEpoch(byte[] groupId) {
         GroupState state = state(groupId);
@@ -452,7 +479,13 @@ public class MlsManager {
         groups.remove(key(groupId));
     }
 
-    /** Gives tests access to the state needed to forge messages */
+    /**
+     * Gives tests access to the state needed to forge messages
+     *
+     * @param groupId The id of the group
+     *
+     * @return Bouncy Castle's group (null if not in the group)
+     */
     Group getCurrentGroup(byte[] groupId) {
         GroupState state = state(groupId);
         return (state != null ? state.current : null);
@@ -468,6 +501,12 @@ public class MlsManager {
     /**
      * Finds the key package a welcome was made for. It counts as used from
      * then on, even if joining fails.
+     *
+     * @param welcome The welcome from the member that added this client
+     *
+     * @return The key package (null if the welcome is for none of them)
+     *
+     * @throws Exception If a key package can't be encoded
      */
     private OwnKeyPackage takeKeyPackage(Welcome welcome) throws Exception {
         OwnKeyPackage own = null;
@@ -524,6 +563,11 @@ public class MlsManager {
     }
 
     /**
+     * Finds the keys for messages from the current or a recent epoch
+     *
+     * @param state The state of the group
+     * @param epoch The epoch a message was sent in
+     *
      * @return The group as it was in the epoch (null if unknown or expired)
      */
     private Group findEpoch(GroupState state, long epoch) {
@@ -554,6 +598,11 @@ public class MlsManager {
     }
 
     /**
+     * Decodes a message from the network
+     *
+     * @param data The encoded message
+     * @param expected The type the message should have
+     *
      * @return The message (null if it is malformed or of another type)
      */
     private static MLSMessage decode(byte[] data, WireFormat expected) {
@@ -571,6 +620,10 @@ public class MlsManager {
     }
 
     /**
+     * Lists the members of a group
+     *
+     * @param group The group to list
+     *
      * @return The members of the group by leaf index. The value is null for a
      *         member without a usable name, which areMembersValid rejects.
      */
@@ -658,6 +711,12 @@ public class MlsManager {
     /**
      * A commit replaces the committer's leaf. Checks that it wasn't used to
      * take on another name or key.
+     *
+     * @param leaf The leaf index of the committer
+     * @param before The members before the commit
+     * @param after The members after the commit
+     *
+     * @return true if the name and the key are still the same
      */
     private static boolean isSameMember(int leaf, Map<Integer, MlsMember> before,
             Map<Integer, MlsMember> after) {
@@ -668,14 +727,28 @@ public class MlsManager {
         return same;
     }
 
-    /** The unencrypted fields of a PrivateMessage (RFC 9420 section 6.3) */
+    /**
+     * The unencrypted fields of a PrivateMessage (RFC 9420 section 6.3)
+     *
+     * @param groupId The id of the group
+     * @param epoch The epoch the message was sent in
+     * @param contentType Whether it holds a chat message or a commit
+     * @param encryptedSenderData The encrypted leaf index of the sender
+     * @param ciphertext The encrypted content
+     */
     private record PrivateHeader(byte[] groupId, long epoch, byte contentType,
             byte[] encryptedSenderData, byte[] ciphertext) {
     }
 
     /**
-     * @return The header (null if the message is malformed, of another type or
-     *         for another group)
+     * Reads the unencrypted fields of a message
+     *
+     * @param data The encoded message
+     * @param groupId The id the message should have
+     * @param expected The content type the message should have
+     *
+     * @return The header (null if the message is malformed, of another type or for
+     *         another group)
      */
     private static PrivateHeader parseHeader(byte[] data, byte[] groupId, ContentType expected) {
         PrivateHeader header = null;
@@ -709,7 +782,12 @@ public class MlsManager {
      * this to check the signature but doesn't return it. Any member can write
      * any sender here, so only use this after the signature has been verified.
      *
+     * @param group The group in the epoch of the message
+     * @param header The unencrypted fields of the message
+     *
      * @return The leaf index of the sender
+     *
+     * @throws Exception If the sender can't be decrypted
      */
     private static int readSender(Group group, PrivateHeader header) throws Exception {
         MLSOutputStream authenticatedData = new MLSOutputStream();

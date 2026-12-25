@@ -82,6 +82,8 @@ public class EncryptedChat {
      * A decrypted chat message
      *
      * @param sender Name of the user that signed the message
+     * @param text The message
+     * @param isAction True if the message is an action
      * @param channel The channel, null for a direct message
      */
     public record ReceivedMessage(String sender, String text, boolean isAction, String channel) {
@@ -101,6 +103,7 @@ public class EncryptedChat {
     /**
      * What is known about the key of a user
      *
+     * @param username Name of the user
      * @param knownKey The trusted key in hex, null if there is none yet
      * @param changedKey Another key the user has now, null if there is none
      */
@@ -119,6 +122,8 @@ public class EncryptedChat {
     }
 
     /**
+     * Creates the chat for a user that just logged in
+     *
      * @param identity This user's identity
      * @param knownKeys Decides which keys to trust
      * @param usernames Finds a username by user id, returns null if unknown
@@ -147,6 +152,8 @@ public class EncryptedChat {
 
     /**
      * Call before asking the server to join a channel
+     *
+     * @param channel Name of the channel
      */
     public synchronized void channelJoined(String channel) {
         joinedChannels.add(channel);
@@ -154,6 +161,8 @@ public class EncryptedChat {
 
     /**
      * Call before telling the server that the user left a channel
+     *
+     * @param channel Name of the channel
      */
     public synchronized void channelParted(String channel) {
         joinedChannels.remove(channel);
@@ -162,6 +171,8 @@ public class EncryptedChat {
 
     /**
      * Call when another user has disconnected or doesn't exist
+     *
+     * @param userId Id of the user
      */
     public synchronized void userGone(String userId) {
         endConversation(userTarget(userId));
@@ -206,6 +217,8 @@ public class EncryptedChat {
     /**
      * Decrypts a chat message
      *
+     * @param message The encrypted message
+     *
      * @return The message (null if it can't be decrypted)
      */
     public synchronized ReceivedMessage receive(ChatMessage message) {
@@ -233,8 +246,12 @@ public class EncryptedChat {
     }
 
     /**
+     * Gets how well a conversation is protected at the moment
+     *
      * @param destination Name of the channel or id of the user
      * @param isChannel True if the destination is a channel
+     *
+     * @return The status
      */
     public synchronized Status getStatus(String destination, boolean isChannel) {
         GroupTarget target = (isChannel ? channelTarget(destination) : userTarget(destination));
@@ -253,6 +270,10 @@ public class EncryptedChat {
 
     /**
      * Gets the keys of users, so they can be compared with what those users see
+     *
+     * @param names The names of the users
+     *
+     * @return What is known about each key, in the same order
      */
     public synchronized List<UserKey> getKeys(Collection<String> names) {
         List<UserKey> keys = new ArrayList<>();
@@ -285,6 +306,13 @@ public class EncryptedChat {
         return accepted;
     }
 
+    /**
+     * Asks the server for a working group if the conversation was waiting for a
+     * key to be accepted
+     *
+     * @param conversation The conversation to check
+     * @param acceptedName Name of the user whose key was accepted
+     */
     private void retry(Conversation conversation, String acceptedName) {
         ByteString groupId = null;
         if (conversation.blocked && conversation.failedGroupId != null) {
@@ -308,6 +336,8 @@ public class EncryptedChat {
 
     /**
      * Handles the messages the server uses to manage groups. Ignores others.
+     *
+     * @param message The message from the server
      */
     public void handle(PortoChatMessage message) {
         Set<String> untrusted;
@@ -453,6 +483,9 @@ public class EncryptedChat {
 
     /**
      * Asks to be added again after a group failed, unless that would fail again
+     *
+     * @param conversation The conversation of the group
+     * @param groupId The id the server knows the group by
      */
     private void groupFailed(Conversation conversation, ByteString groupId) {
         conversation.failedGroupId = groupId;
@@ -470,6 +503,8 @@ public class EncryptedChat {
     /**
      * Stops sending until there is a working group again. Drops the waiting
      * messages, so they don't turn up much later.
+     *
+     * @param conversation The conversation to block
      */
     private void block(Conversation conversation) {
         conversation.blocked = true;
@@ -487,6 +522,13 @@ public class EncryptedChat {
         sender.accept(ProtoUtil.createKeyPackageUpload(keyPackages));
     }
 
+    /**
+     * Checks the key of a member, and remembers it if it was rejected
+     *
+     * @param member The member to check
+     *
+     * @return true if the key is trusted
+     */
     private boolean checkMember(MlsMember member) {
         boolean trusted = knownKeys.isTrusted(member);
         if (trusted) {
@@ -505,12 +547,23 @@ public class EncryptedChat {
     /**
      * A group is ready if messages in it reach somebody. Being alone in a
      * channel is fine, but in a direct conversation the other user is missing.
+     *
+     * @param target What the conversation is for
+     * @param conversation The conversation to check
+     *
+     * @return true if messages can be sent now
      */
     private boolean isReady(GroupTarget target, Conversation conversation) {
         return conversation.groupId != null && (target.hasChannel()
                 || mls.getMembers(conversation.groupId.toByteArray()).size() > 1);
     }
 
+    /**
+     * Sends the messages that were waiting, if the group is ready now
+     *
+     * @param target What the conversation is for
+     * @param conversation The conversation
+     */
     private void sendWaiting(GroupTarget target, Conversation conversation) {
         if (isReady(target, conversation)) {
             for (ChatContent content : conversation.waiting) {
@@ -520,6 +573,15 @@ public class EncryptedChat {
         }
     }
 
+    /**
+     * Encrypts a message and sends it to the group
+     *
+     * @param target What the conversation is for
+     * @param conversation A conversation that is ready
+     * @param content The message
+     *
+     * @return false if it can't be encrypted, in which case nothing is sent
+     */
     private boolean encryptAndSend(GroupTarget target, Conversation conversation,
             ChatContent content) {
         byte[] encrypted = mls.encrypt(conversation.groupId.toByteArray(), content.toByteArray());
@@ -535,6 +597,11 @@ public class EncryptedChat {
     /**
      * Makes sure that the server didn't get anybody else into a direct
      * conversation. Leaves the group if it did.
+     *
+     * @param target What the conversation is for
+     * @param conversation A conversation that has a group
+     *
+     * @return false if the group had an unexpected member
      */
     private boolean hasOnlyExpectedMembers(GroupTarget target, Conversation conversation) {
         boolean expected = true;
@@ -550,12 +617,25 @@ public class EncryptedChat {
         return expected;
     }
 
+    /**
+     * Checks whether a user belongs in a conversation
+     *
+     * @param target What the conversation is for
+     * @param name Name of the user
+     *
+     * @return true for anybody in a channel, but only for the two users in a
+     *         direct conversation
+     */
     private boolean isExpectedMember(GroupTarget target, String name) {
         return target.hasChannel() || name.equals(username)
                 || name.equals(usernames.apply(target.getUserId()));
     }
 
     /**
+     * Checks whether this client still wants a group
+     *
+     * @param target What the group is for
+     *
      * @return false for a group that arrives after the user left the channel
      */
     private boolean isWanted(GroupTarget target) {
@@ -567,6 +647,13 @@ public class EncryptedChat {
         return wanted;
     }
 
+    /**
+     * Leaves the current group of a conversation, and gets ready for a new one
+     *
+     * @param target What the group is for
+     *
+     * @return The conversation, which still has its waiting messages
+     */
     private Conversation replaceGroup(GroupTarget target) {
         Conversation conversation = conversations.computeIfAbsent(target, k -> new Conversation());
         if (conversation.groupId != null) {
@@ -580,6 +667,11 @@ public class EncryptedChat {
         return conversation;
     }
 
+    /**
+     * Forgets a conversation, its group and its waiting messages
+     *
+     * @param target What the conversation is for
+     */
     private void endConversation(GroupTarget target) {
         Conversation conversation = conversations.remove(target);
         if (conversation != null && conversation.groupId != null) {
@@ -587,6 +679,13 @@ public class EncryptedChat {
         }
     }
 
+    /**
+     * Finds what a group is for
+     *
+     * @param groupId The id of the group
+     *
+     * @return The channel or user (null if this client is not in the group)
+     */
     private GroupTarget findTarget(ByteString groupId) {
         GroupTarget target = null;
         for (Map.Entry<GroupTarget, Conversation> entry : conversations.entrySet()) {
@@ -605,7 +704,14 @@ public class EncryptedChat {
         return GroupTarget.newBuilder().setUserId(userId).build();
     }
 
-    /** Gives tests the members of a group, null if there is no group */
+    /**
+     * Gives tests the members of a group
+     *
+     * @param destination Name of the channel or id of the user
+     * @param isChannel True if the destination is a channel
+     *
+     * @return The names (null if there is no group)
+     */
     synchronized Set<String> getMemberNames(String destination, boolean isChannel) {
         Conversation conversation = conversations.get(
                 isChannel ? channelTarget(destination) : userTarget(destination));

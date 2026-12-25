@@ -107,10 +107,20 @@ public class User {
         this.clientPublicKey = clientPublicKey;
     }
 
+    /**
+     * Gets whether the client's protocol version has been checked
+     *
+     * @return The result of the check
+     */
     public VersionCheck getVersionCheck() {
         return versionCheck;
     }
 
+    /**
+     * Sets the result of checking the client's protocol version
+     *
+     * @param versionCheck The result of the check
+     */
     public void setVersionCheck(VersionCheck versionCheck) {
         this.versionCheck = versionCheck;
     }

@@ -45,12 +45,9 @@ public class StatusPane extends JPanel {
     private ServerConnectionProvider serverConnectionProvider = null;
 
     /**
-     * Creates a Chat Pane
+     * Creates a status pane
+     *
      * @param serverProvider Provider of the server connection
-     * @param recipient Recipient of messages coming from this chat pane, either
-     * a user name or channel name
-     * @param myName 
-     * @param channel True if this chat pane is a channel
      */
     private StatusPane(ServerConnectionProvider serverProvider) {
         serverConnectionProvider = serverProvider;

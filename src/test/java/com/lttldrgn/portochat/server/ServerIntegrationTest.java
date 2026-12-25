@@ -491,7 +491,15 @@ class ServerIntegrationTest {
         }
     }
 
-    /** Writes a message, encrypted unless the key is null */
+    /**
+     * Writes a message, encrypted unless the key is null
+     *
+     * @param socket The socket to write to
+     * @param key The key to encrypt with, or null
+     * @param message The message to write
+     *
+     * @throws IOException If the message can't be written
+     */
     private static void writeFrame(Socket socket, SecretKey key, PortoChatMessage message)
             throws IOException {
         byte[] data = new ProtoMessage(message).toByteArray();
@@ -505,7 +513,16 @@ class ServerIntegrationTest {
         out.flush();
     }
 
-    /** Reads a message (null if it isn't encrypted although there is a key) */
+    /**
+     * Reads a message
+     *
+     * @param socket The socket to read from
+     * @param key The key to decrypt with, or null
+     *
+     * @return The message (null if it is not encrypted although there is a key)
+     *
+     * @throws IOException If no message arrives in time
+     */
     private static PortoChatMessage readFrame(Socket socket, SecretKey key) throws IOException {
         DataInputStream in = new DataInputStream(socket.getInputStream());
         byte[] frame = new byte[in.readUnsignedShort()];
@@ -586,7 +603,15 @@ class ServerIntegrationTest {
         return client;
     }
 
-    /** Creates a client that leaves the handling of groups to the test */
+    /**
+     * Creates a client that leaves the handling of groups to the test
+     *
+     * @param namePrefix Start of the user's name
+     *
+     * @return A registered client
+     *
+     * @throws Exception If the client can't log in
+     */
     private TestClient manualClient(String namePrefix) throws Exception {
         TestClient client = client();
         client.register(uniqueName(namePrefix));
@@ -669,7 +694,15 @@ class ServerIntegrationTest {
                     Collections.nCopies(count, ByteString.copyFromUtf8("key package"))));
         }
 
-        /** Waits until this client is in the group of a channel or user id */
+        /**
+         * Waits until this client is in the group of a channel or user id
+         *
+         * @param target Name of the channel or id of the user
+         *
+         * @return The id of the group
+         *
+         * @throws InterruptedException If the test is interrupted
+         */
         ByteString waitForGroup(String target) throws InterruptedException {
             long end = System.currentTimeMillis() + TIMEOUT_MILLIS;
             while (!groups.containsKey(target) && System.currentTimeMillis() < end) {

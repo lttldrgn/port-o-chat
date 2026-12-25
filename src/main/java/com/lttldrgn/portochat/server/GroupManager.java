@@ -54,6 +54,12 @@ public class GroupManager {
     /** Runs a task after a delay */
     @FunctionalInterface
     public interface Scheduler {
+        /**
+         * Runs a task later on another thread
+         *
+         * @param task The task to run
+         * @param delayMillis How long to wait in milliseconds
+         */
         void schedule(Runnable task, long delayMillis);
     }
 
@@ -80,6 +86,8 @@ public class GroupManager {
     private long nextRequestId = 1;
 
     /**
+     * Creates a manager without any groups
+     *
      * @param sender Queues a message for a user. Must not block.
      * @param scheduler Runs the timeouts
      */
@@ -88,6 +96,9 @@ public class GroupManager {
         this.scheduler = scheduler;
     }
 
+    /**
+     * The key packages of a user, each of which can add the user to one group
+     */
     private static class KeyPackages {
         private final Deque<ByteString> unused = new ArrayDeque<>();
         private boolean requested = false;
@@ -98,6 +109,11 @@ public class GroupManager {
         private final String name; // the name the user was added with
         private boolean lost = false; // the client no longer has the group's keys
 
+        /**
+         * Creates a member that can use the group
+         *
+         * @param name The name the user was added with
+         */
         Member(String name) {
             this.name = name;
         }
@@ -112,17 +128,33 @@ public class GroupManager {
         private User committer = null;
         private final Set<User> failedCommitters = new HashSet<>();
 
+        /**
+         * Creates a change that no member was asked to make yet
+         *
+         * @param subject The user to add or remove
+         * @param subjectName The name to add or remove the user with
+         * @param keyPackage The key package for adding the user, null to remove the
+         *         user
+         */
         Change(User subject, String subjectName, ByteString keyPackage) {
             this.subject = subject;
             this.subjectName = subjectName;
             this.keyPackage = keyPackage;
         }
 
+        /**
+         * Tells the two kinds of changes apart
+         *
+         * @return true to add the subject, false to remove it
+         */
         boolean isAdd() {
             return keyPackage != null;
         }
     }
 
+    /**
+     * A group of a channel or a direct conversation
+     */
     private static class EncryptedGroup {
         private final String channel; // null for a direct conversation
         /** The users that should be in the group */
@@ -135,17 +167,35 @@ public class GroupManager {
         private long epoch = 0;
         private Change change = null;
 
+        /**
+         * Creates a group without users
+         *
+         * @param channel Name of the channel, null for a direct conversation
+         */
         EncryptedGroup(String channel) {
             this.channel = channel;
         }
 
-        /** Whether a member belongs in the group and can still use it */
+        /**
+         * Checks whether a member belongs in the group and can still use it
+         *
+         * @param user The user to check
+         *
+         * @return true if the member can change the group and send messages
+         */
         boolean isActive(User user) {
             Member member = members.get(user);
             return member != null && !member.lost && users.contains(user)
                     && member.name.equals(currentName(user));
         }
 
+        /**
+         * Finds the name a user has now
+         *
+         * @param user The user, maybe with an older name
+         *
+         * @return The name (null if the user shouldn't be in the group)
+         */
         private String currentName(User user) {
             // The user may have been passed in as a copy with an older name
             String name = null;
@@ -157,6 +207,13 @@ public class GroupManager {
             return name;
         }
 
+        /**
+         * Describes what the group is for, as one of its users sees it
+         *
+         * @param receiver The user that gets the description
+         *
+         * @return The channel, or the other user of a direct conversation
+         */
         GroupTarget targetFor(User receiver) {
             GroupTarget.Builder target = GroupTarget.newBuilder();
             if (channel != null) {
@@ -167,6 +224,13 @@ public class GroupManager {
             return target.build();
         }
 
+        /**
+         * Finds the other user of a direct conversation
+         *
+         * @param user One of the users
+         *
+         * @return The other user, or the same one if there is no other
+         */
         User otherUser(User user) {
             User other = user;
             for (User candidate : users) {
@@ -207,6 +271,9 @@ public class GroupManager {
 
     /**
      * Call after a user joined a channel
+     *
+     * @param channel Name of the channel
+     * @param user The user that joined
      */
     public synchronized void channelJoined(String channel, User user) {
         EncryptedGroup group = channelGroups.computeIfAbsent(channel, EncryptedGroup::new);
@@ -216,6 +283,9 @@ public class GroupManager {
 
     /**
      * Call after a user left a channel
+     *
+     * @param channel Name of the channel
+     * @param user The user that left
      */
     public synchronized void channelParted(String channel, User user) {
         EncryptedGroup group = channelGroups.get(channel);
@@ -226,6 +296,9 @@ public class GroupManager {
 
     /**
      * Starts an encrypted conversation between two users, unless there is one
+     *
+     * @param user The user that starts the conversation
+     * @param other The user to talk to
      */
     public synchronized void openDirectGroup(User user, User other) {
         if (user.equals(other)) {
@@ -245,6 +318,8 @@ public class GroupManager {
     /**
      * Call after a user changed its name. Members are identified by name, so
      * the user is added again under the new one.
+     *
+     * @param user The user, with the new name
      */
     public synchronized void userRenamed(User user) {
         // They were made for the old name
@@ -260,6 +335,8 @@ public class GroupManager {
 
     /**
      * Call after a user disconnected
+     *
+     * @param user The user that disconnected
      */
     public synchronized void userDisconnected(User user) {
         keyPackages.remove(user);
@@ -276,6 +353,9 @@ public class GroupManager {
 
     /**
      * Handles a client that can't follow a group any more
+     *
+     * @param user The user of the client
+     * @param groupId The id of the group
      */
     public synchronized void rejoin(User user, ByteString groupId) {
         EncryptedGroup group = findGroup(groupId);
@@ -292,6 +372,9 @@ public class GroupManager {
     /**
      * Handles the commit a member made for a membership request. The first
      * commit that answers the current request is accepted, any other isn't.
+     *
+     * @param user The member that made the commit
+     * @param commit The commit, with a welcome if it adds a user
      */
     public synchronized void handleCommit(User user, GroupCommit commit) {
         EncryptedGroup group = findGroup(commit.getGroupId());
@@ -311,6 +394,9 @@ public class GroupManager {
     /**
      * Passes an encrypted message on to the other members of its group
      *
+     * @param user The user that sent the message
+     * @param message The message, of which only the group and the content are used
+     *
      * @return false if the user isn't in the group
      */
     public synchronized boolean relayChat(User user, ChatMessage message) {
@@ -326,6 +412,12 @@ public class GroupManager {
         return allowed;
     }
 
+    /**
+     * Applies an accepted commit, and passes it on to the other members
+     *
+     * @param group The group to change
+     * @param commit The commit that was accepted
+     */
     private void applyChange(EncryptedGroup group, GroupCommit commit) {
         Change change = group.change;
         group.change = null;
@@ -346,6 +438,12 @@ public class GroupManager {
         update(group);
     }
 
+    /**
+     * Takes a user out of a channel group
+     *
+     * @param group The group of the channel
+     * @param user The user that left
+     */
     private void removeUser(EncryptedGroup group, User user) {
         group.users.remove(user);
         group.blocked.remove(user);
@@ -361,6 +459,8 @@ public class GroupManager {
     /**
      * Starts the next step that brings the members of the group in line with
      * the users that should be in it. Call this after every change to either.
+     *
+     * @param group The group to update
      */
     private void update(EncryptedGroup group) {
         if (group.users.isEmpty()) {
@@ -382,6 +482,8 @@ public class GroupManager {
     /**
      * Drops the current change if it is no longer wanted, or asks another
      * member if the one that was asked can't do it any more
+     *
+     * @param group The group to check
      */
     private void checkCurrentChange(EncryptedGroup group) {
         Change change = group.change;
@@ -397,6 +499,7 @@ public class GroupManager {
     /**
      * Starts over with a new group that only has its creator in it
      *
+     * @param group The group to start over
      * @param avoid Users that should only create it if nobody else can
      */
     private void createGroup(EncryptedGroup group, Set<User> avoid) {
@@ -421,6 +524,11 @@ public class GroupManager {
         }
     }
 
+    /**
+     * Starts the next change that is needed, if there is one
+     *
+     * @param group The group, without a change in progress
+     */
     private void startNextChange(EncryptedGroup group) {
         // Remove users first, so they can't read any more messages
         for (Map.Entry<User, Member> entry : group.members.entrySet()) {
@@ -444,6 +552,8 @@ public class GroupManager {
 
     /**
      * Asks a member that hasn't failed yet to make the current change
+     *
+     * @param group The group, with a change in progress
      */
     private void askNextCommitter(EncryptedGroup group) {
         Change change = group.change;
@@ -476,17 +586,35 @@ public class GroupManager {
         }
     }
 
+    /**
+     * Stops trying to add a user for a while
+     *
+     * @param group The group
+     * @param user The user that no member would add
+     */
     private void block(EncryptedGroup group, User user) {
         group.blocked.add(user);
         scheduler.schedule(() -> retryAdd(group, user), RETRY_ADD_MILLIS);
     }
 
+    /**
+     * Tries again to add a user that no member would add
+     *
+     * @param group The group
+     * @param user The user to add
+     */
     private synchronized void retryAdd(EncryptedGroup group, User user) {
         if (group.blocked.remove(user)) {
             update(group);
         }
     }
 
+    /**
+     * Asks another member if a change wasn't made in time
+     *
+     * @param group The group
+     * @param requestId The request that should have been answered by now
+     */
     private synchronized void commitTimedOut(EncryptedGroup group, long requestId) {
         Change change = group.change;
         if (change != null && change.requestId == requestId) {
@@ -497,6 +625,11 @@ public class GroupManager {
     }
 
     /**
+     * Takes a key package that was not used yet, and asks the client for more if
+     * there are only a few left
+     *
+     * @param user The user to add to a group
+     *
      * @return A key package of the user (null if there is none)
      */
     private ByteString takeKeyPackage(User user) {
@@ -513,6 +646,13 @@ public class GroupManager {
         return keyPackage;
     }
 
+    /**
+     * Sends a message to all active members except one
+     *
+     * @param group The group
+     * @param user The member to leave out
+     * @param message The message to send
+     */
     private void sendToOthers(EncryptedGroup group, User user, PortoChatMessage message) {
         for (User member : group.members.keySet()) {
             if (!member.equals(user) && group.isActive(member)) {
@@ -521,6 +661,13 @@ public class GroupManager {
         }
     }
 
+    /**
+     * Finds the groups a user should be in
+     *
+     * @param user The user
+     *
+     * @return A new list, so the groups can be changed while going through it
+     */
     private List<EncryptedGroup> groupsOf(User user) {
         List<EncryptedGroup> groups = new ArrayList<>(channelGroups.values());
         groups.addAll(directGroups.values());
@@ -528,6 +675,13 @@ public class GroupManager {
         return groups;
     }
 
+    /**
+     * Finds a group by its id
+     *
+     * @param groupId The id of the group
+     *
+     * @return The group (null if there is none, or it was replaced)
+     */
     private EncryptedGroup findGroup(ByteString groupId) {
         EncryptedGroup found = null;
         for (EncryptedGroup group : channelGroups.values()) {

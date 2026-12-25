@@ -74,22 +74,36 @@ public final class MlsIdentity {
         return identity;
     }
 
+    /**
+     * Gets the name this identity is for
+     *
+     * @return The username
+     */
     public String getUsername() {
         return username;
     }
 
     /**
+     * Gets the key to store, so the identity can be used again later
+     *
      * @return The private key, which must be kept secret
      */
     public byte[] getPrivateKey() {
         return privateKey.clone();
     }
 
+    /**
+     * Gets the key others use to check signatures of this identity
+     *
+     * @return The public signature key
+     */
     byte[] getPublicKey() {
         return publicKey.clone();
     }
 
     /**
+     * Gets the public part of this identity
+     *
      * @return This identity as other members see it
      */
     public MlsMember toMember() {

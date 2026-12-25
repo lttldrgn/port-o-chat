@@ -46,6 +46,8 @@ public class IdentityStore {
     private final Path directory;
 
     /**
+     * Creates a store for the identities of this user
+     *
      * @param directory Where to keep the files. Created when needed.
      */
     public IdentityStore(Path directory) {
@@ -81,12 +83,29 @@ public class IdentityStore {
         return identity;
     }
 
-    /** Names can have characters that aren't allowed in file names */
+    /**
+     * Hashes a username, since names can have characters that aren't allowed in
+     * file names
+     *
+     * @param username The name to hash
+     *
+     * @return The hash in hex
+     *
+     * @throws NoSuchAlgorithmException If SHA-256 isn't available
+     */
     private static String hash(String username) throws NoSuchAlgorithmException {
         return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
                 .digest(username.getBytes(StandardCharsets.UTF_8)));
     }
 
+    /**
+     * Writes a new file that only the current user can read
+     *
+     * @param file The file to create
+     * @param content The text to write
+     *
+     * @throws IOException If the file already exists or can't be written
+     */
     private void write(Path file, String content) throws IOException {
         Files.createDirectories(directory);
         // Move it in place when complete, so a crash can't leave half a key
@@ -100,6 +119,13 @@ public class IdentityStore {
         }
     }
 
+    /**
+     * Takes away access to a file from everybody except the current user
+     *
+     * @param file The file to protect
+     *
+     * @throws IOException If the permissions can't be changed
+     */
     private static void restrictToOwner(Path file) throws IOException {
         PosixFileAttributeView posix =
                 Files.getFileAttributeView(file, PosixFileAttributeView.class);

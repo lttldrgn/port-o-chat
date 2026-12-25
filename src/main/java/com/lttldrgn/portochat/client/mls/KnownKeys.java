@@ -37,6 +37,8 @@ public class KnownKeys implements MemberVerifier {
     private final String server;
 
     /**
+     * Creates a view of the known keys for one server
+     *
      * @param file The file to keep the keys in. Created when needed.
      * @param server The address of the server
      */
@@ -64,8 +66,11 @@ public class KnownKeys implements MemberVerifier {
     }
 
     /**
-     * @return The trusted key of a user (null if there is none, or the file
-     *         can't be read)
+     * Gets the trusted key of a user
+     *
+     * @param username Name of the user
+     *
+     * @return The key in hex (null if there is none, or the file can't be read)
      */
     public String getKey(String username) {
         String key = null;
@@ -79,6 +84,8 @@ public class KnownKeys implements MemberVerifier {
 
     /**
      * Trusts this key from now on, instead of the user's earlier one
+     *
+     * @param member The user and the new key
      *
      * @return false if the key can't be stored
      */
@@ -96,7 +103,11 @@ public class KnownKeys implements MemberVerifier {
     /**
      * Reads the file every time, since other running clients also add to it
      *
+     * @param username Name of the user
+     *
      * @return The last key stored for the user (null if there is none)
+     *
+     * @throws IOException If the file can't be read
      */
     private String find(String username) throws IOException {
         String key = null;
@@ -111,13 +122,27 @@ public class KnownKeys implements MemberVerifier {
         return key;
     }
 
+    /**
+     * Adds a key to the end of the file
+     *
+     * @param member The user and the key
+     *
+     * @throws IOException If the file can't be written
+     */
     private void store(MlsMember member) throws IOException {
         Files.createDirectories(file.toAbsolutePath().getParent());
         Files.writeString(file, prefix(member.username()) + member.signatureKey() + "\n",
                 StandardCharsets.US_ASCII, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
     }
 
-    /** Encoded, because names can contain any character */
+    /**
+     * Gets the start of the lines for a user. The parts are encoded, because names
+     * can contain any character.
+     *
+     * @param username Name of the user
+     *
+     * @return The encoded server and username, each followed by a space
+     */
     private String prefix(String username) {
         return encode(server) + " " + encode(username) + " ";
     }

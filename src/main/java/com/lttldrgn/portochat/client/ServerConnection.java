@@ -72,11 +72,16 @@ public class ServerConnection {
     // null until the server has accepted the user name
     private volatile EncryptedChat encryptedChat = null;
 
+    /**
+     * Creates a connection that keeps the encryption keys in the default directory
+     */
     public ServerConnection() {
         this(ClientSettings.DIRECTORY);
     }
 
     /**
+     * Creates a connection that is not connected yet
+     *
      * @param settingsDirectory Where to keep the encryption keys
      */
     public ServerConnection(Path settingsDirectory) {
@@ -84,6 +89,17 @@ public class ServerConnection {
         encryptionManager = EncryptionManager.getInstance();
     }
 
+    /**
+     * Connects to a server and starts the key exchange. The user is logged in with
+     * the name from setUsername once that is done.
+     *
+     * @param serverAddress Host name or address of the server
+     * @param port The port of the server
+     *
+     * @return true if the connection was made
+     *
+     * @throws IOException If the connection can't be made
+     */
     public boolean connectToServer(String serverAddress, int port)
             throws IOException {
         boolean successful;
@@ -101,6 +117,9 @@ public class ServerConnection {
         return successful;
     }
 
+    /**
+     * Closes the connection and forgets the encrypted conversations
+     */
     public void disconnect() {
         encryptedChat = null;
         socket.disconnect();
@@ -162,8 +181,12 @@ public class ServerConnection {
     }
 
     /**
+     * Gets how well a conversation is protected at the moment
+     *
      * @param recipientId Name of the channel or id of the user
      * @param isChannel True if the recipient is a channel
+     *
+     * @return The status, BLOCKED if encryption isn't available
      */
     public EncryptedChat.Status getEncryptionStatus(String recipientId, boolean isChannel) {
         EncryptedChat chat = encryptedChat;
@@ -171,8 +194,12 @@ public class ServerConnection {
     }
 
     /**
-     * @return What is known about the keys of the users (empty if encryption
-     *         isn't available)
+     * Gets the keys of users, so they can be compared with what those users see
+     *
+     * @param usernames The names of the users
+     *
+     * @return What is known about the keys of the users (empty if encryption isn't
+     *         available)
      */
     public List<UserKey> getKeys(Collection<String> usernames) {
         EncryptedChat chat = encryptedChat;
@@ -181,6 +208,9 @@ public class ServerConnection {
 
     /**
      * Trusts another key for a user than before
+     *
+     * @param username Name of the user
+     * @param key The new key in hex
      *
      * @return false if the key can't be stored
      */
@@ -199,6 +229,11 @@ public class ServerConnection {
         socket.writeData(protoMessage);
     }
 
+    /**
+     * Joins a channel and its encrypted group
+     *
+     * @param channel Name of the channel
+     */
     public void joinChannel(String channel) {
         EncryptedChat chat = encryptedChat;
         if (chat != null) {
@@ -209,6 +244,11 @@ public class ServerConnection {
         socket.writeData(protoMessage);
     }
 
+    /**
+     * Leaves a channel and forgets its encrypted group
+     *
+     * @param channel Name of the channel
+     */
     public void partChannel(String channel) {
         EncryptedChat chat = encryptedChat;
         if (chat != null) {
@@ -242,6 +282,9 @@ public class ServerConnection {
         listeners.remove(listener);
     }
 
+    /**
+     * Handles the messages from the server
+     */
     private class ClientHandler implements NetListener {
         private final ResourceBundle messages = ResourceBundle.getBundle(
                 "portochat/resource/MessagesBundle", java.util.Locale.getDefault());
@@ -425,6 +468,11 @@ public class ServerConnection {
             }
         }
 
+        /**
+         * Ends the direct conversation with a user that is gone
+         *
+         * @param id Id of the user
+         */
         private void forgetUser(String id) {
             EncryptedChat chat = encryptedChat;
             if (chat != null) {
@@ -433,7 +481,13 @@ public class ServerConnection {
             }
         }
 
-        /** Returns null if the user's identity can't be loaded */
+        /**
+         * Prepares encrypted chat for a user that just logged in
+         *
+         * @param name The name the server accepted
+         *
+         * @return The encrypted chat (null if the user's identity can't be loaded)
+         */
         private EncryptedChat createEncryptedChat(String name) {
             EncryptedChat chat = null;
             MlsIdentity identity = new IdentityStore(settingsDirectory).loadOrCreate(name);
@@ -453,6 +507,13 @@ public class ServerConnection {
             return chat;
         }
 
+        /**
+         * Finds the name of a connected user
+         *
+         * @param id Id of the user
+         *
+         * @return The name (null if there is no such user)
+         */
         private String findUsername(String id) {
             User user = ServerDataStorage.getInstance().getUserById(id);
             return (user != null ? user.getName() : null);

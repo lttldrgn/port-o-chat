@@ -470,6 +470,12 @@ class MlsManagerTest {
 
     /**
      * Swaps a key inside an encoded message
+     *
+     * @param data The encoded message
+     * @param from The key to look for
+     * @param to The key to put in its place
+     *
+     * @return A changed copy of the message
      */
     private static byte[] replace(byte[] data, byte[] from, byte[] to) {
         HexFormat hex = HexFormat.of();
@@ -481,6 +487,15 @@ class MlsManagerTest {
 
     /**
      * Builds a message with a chosen sender, signed with the identity's own key
+     *
+     * @param group The group to send to
+     * @param keys The keys of the current epoch
+     * @param identity The identity that signs the message
+     * @param sender The leaf index to claim
+     *
+     * @return The encoded message
+     *
+     * @throws Exception If the message can't be built
      */
     private static byte[] forge(Group group, GroupKeySet keys, MlsIdentity identity,
             int sender) throws Exception {

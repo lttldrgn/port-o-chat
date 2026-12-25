@@ -92,11 +92,13 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
 
     /**
      * Creates a Chat Pane
-     * @param client Provider of the server connection
+     *
+     * @param rootWindow Provider of the server connection, null if the pane is
+     * only an example
      * @param recipient Recipient of messages coming from this chat pane, either
      * a user name or channel name
-     * @param myName 
-     * @param channel True if this chat pane is a channel
+     * @param myName Name of this user
+     * @param isChannel True if this chat pane is a channel
      */
     private ChatPane(Client rootWindow, String recipient,
             String myName, boolean isChannel) {
@@ -280,7 +282,9 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
     /**
      * Escapes the text for HTML, and converts anything in it starting with
      * 'http://' or 'www' to HTML anchor links
-     * @param text
+     *
+     * @param text The text of a message
+     *
      * @return HTML with any links converted to HTML anchor tags
      */
     static String convertLinks(String text) {
@@ -304,6 +308,13 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
         return html.append(GuiUtil.escapeHtml(text.substring(currentIndex))).toString();
     }
 
+    /**
+     * Checks whether a link can be opened
+     *
+     * @param link The link as it was typed
+     *
+     * @return true if the link is a valid URI
+     */
     private static boolean isValidLink(String link) {
         boolean valid = true;
         try {
@@ -316,8 +327,10 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
     
     /**
      * Find the index of the next link with the given starting index
-     * @param text
-     * @param start
+     *
+     * @param text The text to search
+     * @param start The index to start searching from
+     *
      * @return Index of next link or -1 if none
      */
     private static int getNextLinkIndex(String text, int start) {
@@ -414,8 +427,9 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
      * Handles joining and parting of users in the channel.  If joined
      * is true then the user is added to the channel participant list, otherwise
      * the user is removed from the list.
-     * @param user
-     * @param joined 
+     *
+     * @param user The user that joined or left
+     * @param joined True if the user joined, false if the user left
      */
     public void userJoinedEvent(final User user, final boolean joined) {
         SwingUtilities.invokeLater(new Runnable() {
@@ -448,7 +462,8 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
     /**
      * Handles users who are disconnecting from the server while in the channel.
      * This will remove the user from the list.
-     * @param user
+     *
+     * @param user The user that disconnected
      */
     public void userDisconnectedEvent(final User user) {
         SwingUtilities.invokeLater(new Runnable() {
@@ -469,12 +484,12 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
     }
 
     /**
-     * Updates the pane with the received message.  This update is thrown on 
+     * Updates the pane with the received message.  This update is thrown on
      * the EDT.
-     * 
-     * @param user
-     * @param action
-     * @param message 
+     *
+     * @param user Name of the user that sent the message
+     * @param action True if the message is an action
+     * @param message The message as plain text
      */
     public void receiveMessage(final String user, final boolean action,
             final String message) {
@@ -530,6 +545,8 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
     }
     
     /**
+     * Gets the users whose keys matter for this pane
+     *
      * @return The names of the other user, or of everybody in the channel
      */
     List<String> getUsernames() {

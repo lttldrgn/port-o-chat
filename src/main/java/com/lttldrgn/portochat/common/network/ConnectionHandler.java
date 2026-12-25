@@ -79,12 +79,13 @@ public class ConnectionHandler {
     /**
      * This method connects to a specified host and port. Call this only once
      * per instance. Create a new ConnectionHandler to reconnect.
-     * 
+     *
      * @param host the hostname
      * @param port the port number
-     * 
+     *
      * @return true if successful
-     * @throws java.io.IOException
+     *
+     * @throws IOException If the connection can't be made
      */
     public boolean connect(String host, int port) throws IOException {
 
@@ -137,9 +138,9 @@ public class ConnectionHandler {
         }
     }
 
-    /*
+    /**
      * This method writes the data to the specified socket
-     * 
+     *
      * @param socket The socket
      * @param defaultData the data to be sent
      */
@@ -159,6 +160,13 @@ public class ConnectionHandler {
         writeData(socket, defaultData, true);
     }
 
+    /**
+     * Queues a message for the outgoing thread
+     *
+     * @param socket The socket
+     * @param defaultData The data to be sent
+     * @param last True to end the stream after this message
+     */
     private void writeData(Socket socket, DefaultData defaultData, boolean last) {
         NetData netData = new NetData();
         netData.last = last;
@@ -204,7 +212,7 @@ public class ConnectionHandler {
      * Fires incoming messages
      * 
      * @param socket The socket this message came from
-     * @param defulatData the data to be sent
+     * @param defaultData the data that was received or generated
      * @param local true if the data was generated locally rather than received from the network
      */
     private void fireIncomingMessage(Socket socket, DefaultData defaultData, boolean local) {
@@ -290,8 +298,9 @@ public class ConnectionHandler {
 
         /**
          * Read a single message from the stream
-         * @param bis
-         * @return 
+         *
+         * @return The message without its length prefix (null if the connection
+         *         was closed or failed)
          */
         private byte[] readMessage() {
             byte buffer[];

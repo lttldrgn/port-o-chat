@@ -54,10 +54,13 @@ public class EncryptionKeysDialog extends JDialog {
     private final Predicate<UserKey> acceptor;
 
     /**
+     * Creates the dialog without showing it
+     *
      * @param parent Parent frame to attach to
      * @param myUserName Name of this user
      * @param keys Gets the keys to show
-     * @param acceptor Accepts the changed key of a user, returns false if that failed
+     * @param acceptor Accepts the changed key of a user, returns false if that
+     *         failed
      */
     EncryptionKeysDialog(JFrame parent, String myUserName, Supplier<List<UserKey>> keys,
             Predicate<UserKey> acceptor) {
@@ -93,6 +96,9 @@ public class EncryptionKeysDialog extends JDialog {
         setLocationRelativeTo(parent);
     }
 
+    /**
+     * Replaces the shown keys with the current ones
+     */
     private void showKeys() {
         keyPanel.removeAll();
         for (UserKey key : keys.get()) {
@@ -102,6 +108,11 @@ public class EncryptionKeysDialog extends JDialog {
         keyPanel.repaint();
     }
 
+    /**
+     * Adds the name and the keys of a user
+     *
+     * @param key What is known about the key of the user
+     */
     private void addKey(UserKey key) {
         // Names come from other users
         JLabel name = GuiUtil.disableHtml(new JLabel());
@@ -129,12 +140,22 @@ public class EncryptionKeysDialog extends JDialog {
         }
     }
 
+    /**
+     * Adds a component below the others
+     *
+     * @param component The component to add
+     */
     private void addLeftAligned(JComponent component) {
         component.setAlignmentX(Component.LEFT_ALIGNMENT);
         keyPanel.add(component);
         keyPanel.add(Box.createVerticalStrut(3));
     }
 
+    /**
+     * Accepts the changed key of a user, and tells this user if that failed
+     *
+     * @param key The key as it was shown to this user
+     */
     private void accept(UserKey key) {
         if (!acceptor.test(key)) {
             JOptionPane.showMessageDialog(this,
@@ -144,7 +165,13 @@ public class EncryptionKeysDialog extends JDialog {
         showKeys();
     }
 
-    /** Creates text that wraps and can be copied */
+    /**
+     * Creates text that wraps and can be copied
+     *
+     * @param text The text to show
+     *
+     * @return A component that looks like a label
+     */
     private static JTextArea createText(String text) {
         JTextArea area = new JTextArea();
         // Otherwise adding text scrolls the dialog down to it
@@ -160,6 +187,13 @@ public class EncryptionKeysDialog extends JDialog {
         return area;
     }
 
+    /**
+     * Creates text that shows a key in groups of characters
+     *
+     * @param key The key in hex
+     *
+     * @return A component with a fixed-width font
+     */
     private static JTextArea createFingerprint(String key) {
         JTextArea area = createText(formatFingerprint(key));
         area.setFont(new Font(Font.MONOSPACED, Font.PLAIN, area.getFont().getSize() + 1));
@@ -168,6 +202,10 @@ public class EncryptionKeysDialog extends JDialog {
 
     /**
      * Splits a key into groups that are easy to read out: two lines of eight
+     *
+     * @param key The key in hex
+     *
+     * @return The key in upper case, in groups of four characters
      */
     static String formatFingerprint(String key) {
         StringBuilder formatted = new StringBuilder();

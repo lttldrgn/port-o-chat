@@ -20,6 +20,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import org.junit.jupiter.api.Test;
 
+/**
+ * Tests how keys are shown to users
+ */
 class EncryptionKeysDialogTest {
 
     @Test

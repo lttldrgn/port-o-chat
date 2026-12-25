@@ -525,8 +525,7 @@ public class Client extends JFrame implements ActionListener,
     }
     
     /**
-     * Connects the client to the server
-     * @return 
+     * Asks the user for the connection details and connects to the server
      */
     private synchronized void connectToServer() {
         if (connected)
@@ -779,8 +778,9 @@ public class Client extends JFrame implements ActionListener,
     
     /**
      * Sets the tab color to the specified color
-     * @param index Index of the tab in the tabbed pane
-     * @param color 
+     *
+     * @param tabIndex Index of the tab in the tabbed pane
+     * @param color Color for the text of the tab
      */
     private void setTabColor(final int tabIndex, final Color color) {
         if (SwingUtilities.isEventDispatchThread()) {
@@ -811,8 +811,10 @@ public class Client extends JFrame implements ActionListener,
     /**
      * Creates a ChatPane.  Note that it should only be called from the
      * EDT or will throw an error
-     * @param userName
-     * @return 
+     *
+     * @param userName Name of the user to chat with
+     *
+     * @return The new pane, which is already added as a tab
      */
     private ChatPane createChatPane(final String userName) {
 
@@ -957,6 +959,11 @@ public class Client extends JFrame implements ActionListener,
         }
     }
 
+    /**
+     * Tells the user that a message could not be sent
+     *
+     * @param pane The pane the message was written in, null if it is closed
+     */
     private void showNotSent(ChatPane pane) {
         if (pane != null) {
             pane.showInfoMessage(messages.getString("Client.msg.MessageNotSent"), "disconnect");
@@ -985,14 +992,20 @@ public class Client extends JFrame implements ActionListener,
         SwingUtilities.invokeLater(this::updateEncryptionStatus);
     }
 
+    /**
+     * Updates the encryption status in all open panes. Call this on the EDT.
+     */
     private void updateEncryptionStatus() {
         chatPaneMap.values().forEach(ChatPane::updateEncryptionStatus);
         channelPaneMap.values().forEach(ChatPane::updateEncryptionStatus);
     }
 
     /**
+     * Gets how well a conversation is protected at the moment
+     *
      * @param recipient User or channel name
      * @param isChannel True if the recipient is a channel
+     *
      * @return The status, null if not connected
      */
     EncryptedChat.Status getEncryptionStatus(String recipient, boolean isChannel) {
@@ -1010,6 +1023,8 @@ public class Client extends JFrame implements ActionListener,
 
     /**
      * Shows the keys of this user and the given ones
+     *
+     * @param usernames The names of the other users
      */
     void showEncryptionKeys(Collection<String> usernames) {
         Set<String> names = new LinkedHashSet<>();

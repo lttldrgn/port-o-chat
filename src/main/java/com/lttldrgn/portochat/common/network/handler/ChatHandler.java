@@ -114,6 +114,8 @@ public class ChatHandler extends BufferHandler {
     
     /**
      * Turns on encryption for a client's connection
+     *
+     * @param serverSecretKey The key received from the server
      */
     public void setServerSecretKey(SecretKey serverSecretKey) {
         this.serverSecretKey = serverSecretKey;

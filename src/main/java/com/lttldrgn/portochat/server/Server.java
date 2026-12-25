@@ -185,6 +185,10 @@ public class Server {
      * Makes sure a client's first message is a Hello with our protocol version.
      * Otherwise the client is told and disconnected.
      *
+     * @param protoMessage The message that was received
+     * @param user The user of the connection, null if it is already gone
+     * @param socket The socket of the client
+     *
      * @return true if the message should be handled
      */
     private boolean checkVersion(ProtoMessage protoMessage, User user, Socket socket) {

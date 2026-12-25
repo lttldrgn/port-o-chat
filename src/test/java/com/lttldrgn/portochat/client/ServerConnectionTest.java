@@ -53,6 +53,10 @@ import javax.crypto.SecretKey;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+/**
+ * Tests the client's connection, against sockets that act as a server and with
+ * real clients on a real server
+ */
 class ServerConnectionTest {
 
     /** Keeps test keys out of the real settings */
@@ -424,7 +428,14 @@ class ServerConnectionTest {
         out.flush();
     }
 
-    /** Creates a listener that completes the future with the named method's first argument */
+    /**
+     * Creates a listener that completes the future with the named method's first argument
+     *
+     * @param methodName Name of the listener method to wait for
+     * @param result The future to complete
+     *
+     * @return A listener that ignores all other methods
+     */
     private static ServerDataListener listenFor(String methodName, CompletableFuture<Object> result) {
         return (ServerDataListener) Proxy.newProxyInstance(
                 ServerDataListener.class.getClassLoader(),
