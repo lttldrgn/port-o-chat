@@ -16,6 +16,7 @@
  */
 package com.lttldrgn.portochat.client;
 
+import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Desktop;
 import java.awt.Dimension;
@@ -34,11 +35,14 @@ import java.io.IOException;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import javax.swing.DefaultListModel;
+import javax.swing.JButton;
 import javax.swing.JFrame;
+import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JMenuItem;
 import javax.swing.JOptionPane;
@@ -55,6 +59,7 @@ import javax.swing.text.BadLocationException;
 import javax.swing.text.Element;
 import javax.swing.text.html.HTMLDocument;
 import javax.swing.text.html.HTMLEditorKit;
+import com.lttldrgn.portochat.client.mls.EncryptedChat;
 import com.lttldrgn.portochat.common.Settings;
 import com.lttldrgn.portochat.common.User;
 import com.lttldrgn.portochat.common.Util;
@@ -68,6 +73,7 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
 
     private static final Logger logger =
             Logger.getLogger(ChatPane.class.getName());
+    private static final Color BLOCKED_COLOR = new Color(180, 0, 0);
     private final ResourceBundle messages = ResourceBundle.getBundle("portochat/resource/MessagesBundle", java.util.Locale.getDefault());
     private DefaultListModel<String> participantListModel = null;
     private JList<String> participantList = null;
@@ -81,6 +87,8 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
     private Element chatTextElement = null; // element that chat text is inserted
     private HTMLDocument htdoc = null;
     private final Client rootWindow;
+    private final JLabel encryptionLabel = new JLabel();
+    private final JButton verifyKeys = new JButton(messages.getString("ChatPane.button.VerifyKeys"));
 
     /**
      * Creates a Chat Pane
@@ -148,6 +156,18 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
         JScrollPane textEntryScroll = new JScrollPane(textEntry);
         textEntryScroll.setPreferredSize(new Dimension(500, 50));
         add(textEntryScroll, c);
+
+        // there is no window when this is only an example
+        if (rootWindow != null) {
+            JPanel encryptionPanel = new JPanel(new BorderLayout(5, 0));
+            encryptionPanel.add(encryptionLabel, BorderLayout.CENTER);
+            encryptionPanel.add(verifyKeys, BorderLayout.LINE_END);
+            verifyKeys.addActionListener(e -> rootWindow.showEncryptionKeys(getUsernames()));
+            c.gridy = 2;
+            c.weighty = 0;
+            add(encryptionPanel, c);
+            updateEncryptionStatus();
+        }
         
         textEntry.addKeyListener(new KeyAdapter() {
 
@@ -524,6 +544,33 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
         });
     }
     
+    /**
+     * @return The names of the other user, or of everybody in the channel
+     */
+    List<String> getUsernames() {
+        return (isChannel ? Collections.list(participantListModel.elements()) : List.of(recipient));
+    }
+
+    /**
+     * Shows whether messages in this pane are encrypted. Call this on the EDT.
+     */
+    void updateEncryptionStatus() {
+        EncryptedChat.Status status = rootWindow.getEncryptionStatus(recipient, isChannel);
+        String key = "ChatPane.msg.NotConnected";
+        if (status != null) {
+            key = switch (status) {
+                case NOT_STARTED -> "ChatPane.msg.EncryptionNotStarted";
+                case WAITING -> "ChatPane.msg.EncryptionWaiting";
+                case ENCRYPTED -> "ChatPane.msg.Encrypted";
+                case BLOCKED -> "ChatPane.msg.EncryptionBlocked";
+            };
+        }
+        encryptionLabel.setText(messages.getString(key));
+        // null is the default color
+        encryptionLabel.setForeground(status == EncryptedChat.Status.BLOCKED ? BLOCKED_COLOR : null);
+        verifyKeys.setEnabled(status != null);
+    }
+
     /**
      * Updates the list of users in this channel
      * @param list List of users in the channel

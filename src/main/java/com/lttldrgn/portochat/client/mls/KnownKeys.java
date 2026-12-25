@@ -27,7 +27,7 @@ import java.util.logging.Logger;
 
 /**
  * Remembers the first signature key seen for each username, and only trusts
- * that key afterwards. Names are only unique on one server, so the keys are
+ * that key until the user accepts another one. Names are only unique on one server, so the keys are
  * kept for each server.
  */
 public class KnownKeys implements MemberVerifier {
@@ -51,7 +51,7 @@ public class KnownKeys implements MemberVerifier {
         try {
             String known = find(member.username());
             if (known == null) {
-                remember(member);
+                store(member);
                 trusted = true;
             } else {
                 trusted = known.equals(member.signatureKey());
@@ -61,6 +61,36 @@ public class KnownKeys implements MemberVerifier {
             logger.log(Level.SEVERE, "Unable to check the key of " + member.username(), ex);
         }
         return trusted;
+    }
+
+    /**
+     * @return The trusted key of a user (null if there is none, or the file
+     *         can't be read)
+     */
+    public String getKey(String username) {
+        String key = null;
+        try {
+            key = find(username);
+        } catch (IOException ex) {
+            logger.log(Level.SEVERE, "Unable to read the key of " + username, ex);
+        }
+        return key;
+    }
+
+    /**
+     * Trusts this key from now on, instead of the user's earlier one
+     *
+     * @return false if the key can't be stored
+     */
+    public boolean accept(MlsMember member) {
+        boolean accepted = false;
+        try {
+            store(member);
+            accepted = true;
+        } catch (IOException ex) {
+            logger.log(Level.SEVERE, "Unable to store the key of " + member.username(), ex);
+        }
+        return accepted;
     }
 
     /**
@@ -81,7 +111,7 @@ public class KnownKeys implements MemberVerifier {
         return key;
     }
 
-    private void remember(MlsMember member) throws IOException {
+    private void store(MlsMember member) throws IOException {
         Files.createDirectories(file.toAbsolutePath().getParent());
         Files.writeString(file, prefix(member.username()) + member.signatureKey() + "\n",
                 StandardCharsets.US_ASCII, StandardOpenOption.CREATE, StandardOpenOption.APPEND);

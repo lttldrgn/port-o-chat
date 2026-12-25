@@ -37,6 +37,7 @@ import java.net.ConnectException;
 import java.net.UnknownHostException;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map.Entry;
 import java.util.ResourceBundle;
@@ -67,6 +68,7 @@ import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
 import javax.swing.Timer;
 import javax.swing.event.ChangeEvent;
+import com.lttldrgn.portochat.client.mls.EncryptedChat;
 import com.lttldrgn.portochat.client.util.VersionChecker;
 import com.lttldrgn.portochat.common.User;
 import com.lttldrgn.portochat.server.ServerLauncherGUI;
@@ -435,6 +437,7 @@ public class Client extends JFrame implements ActionListener,
                 new ButtonTabComponent(tabbedChatPane, this));
             connection.joinChannel(channel);
             connection.requestUsersInChannel(channel);
+            pane.updateEncryptionStatus();
             updateCurrentView();
         }
         
@@ -658,6 +661,7 @@ public class Client extends JFrame implements ActionListener,
         contactListModel.clear();
         channelListModel.clear();
         showDisconnectMessage();
+        updateEncryptionStatus();
         notificationTimer.stop();
         timerListener.reset();
     }
@@ -702,6 +706,7 @@ public class Client extends JFrame implements ActionListener,
                     disconnect.setEnabled(true);
                     setTitle(messages.getString("Client.title.PortOChatConnectedAs") + myUserName);
                     rejoinOpenChannels();
+                    updateEncryptionStatus();
                     if (notificationTimer.isRunning()) {
                         notificationTimer.restart();
                     } else {
@@ -962,7 +967,53 @@ public class Client extends JFrame implements ActionListener,
             if (pane != null) {
                 pane.showInfoMessage(message, "disconnect");
             }
+            for (ChatPane channelPane : channelPaneMap.values()) {
+                if (channelPane.getUsernames().contains(username)) {
+                    channelPane.showInfoMessage(message, "disconnect");
+                }
+            }
         });
+    }
+
+    @Override
+    public void encryptionStatusChanged() {
+        SwingUtilities.invokeLater(this::updateEncryptionStatus);
+    }
+
+    private void updateEncryptionStatus() {
+        chatPaneMap.values().forEach(ChatPane::updateEncryptionStatus);
+        channelPaneMap.values().forEach(ChatPane::updateEncryptionStatus);
+    }
+
+    /**
+     * @param recipient User or channel name
+     * @param isChannel True if the recipient is a channel
+     * @return The status, null if not connected
+     */
+    EncryptedChat.Status getEncryptionStatus(String recipient, boolean isChannel) {
+        EncryptedChat.Status status = null;
+        if (connected && connection != null) {
+            User user = (isChannel ? null : serverData.getUserByName(recipient));
+            if (isChannel || user != null) {
+                status = connection.getEncryptionStatus(isChannel ? recipient : user.getId(), isChannel);
+            } else {
+                status = EncryptedChat.Status.NOT_STARTED;
+            }
+        }
+        return status;
+    }
+
+    /**
+     * Shows the keys of this user and the given ones
+     */
+    void showEncryptionKeys(Collection<String> usernames) {
+        Set<String> names = new LinkedHashSet<>();
+        names.add(myUserName);
+        names.addAll(usernames);
+        new EncryptionKeysDialog(this, myUserName,
+                () -> (connection != null ? connection.getKeys(names) : List.of()),
+                key -> connection != null && connection.acceptKey(key.username(), key.changedKey()))
+                .setVisible(true);
     }
 
     @Override
@@ -1019,6 +1070,7 @@ public class Client extends JFrame implements ActionListener,
                             messages.getString("Client.title.NoSuchUser"), JOptionPane.ERROR_MESSAGE);
                 }
             }
+            updateEncryptionStatus();
         } else {
             sent = false;
         }

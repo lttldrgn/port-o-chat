@@ -23,6 +23,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.google.protobuf.ByteString;
 import com.lttldrgn.portochat.client.mls.EncryptedChat.ReceivedMessage;
+import com.lttldrgn.portochat.client.mls.EncryptedChat.Status;
+import com.lttldrgn.portochat.client.mls.EncryptedChat.UserKey;
 import com.lttldrgn.portochat.common.User;
 import com.lttldrgn.portochat.common.protocol.ProtoUtil;
 import com.lttldrgn.portochat.proto.Portochat.PortoChatMessage;
@@ -168,6 +170,85 @@ class EncryptedChatTest {
         assertTrue(alice.chat.send(bob.user.getId(), false, false, "hello"));
         deliverAll();
         assertEquals(List.of("hello"), bob.heard.stream().map(ReceivedMessage::text).toList());
+    }
+
+    @Test
+    void statusFollowsTheConversation() {
+        Client alice = new Client("alice");
+        Client bob = new Client("bob");
+        String bobId = bob.user.getId();
+
+        assertEquals(Status.NOT_STARTED, alice.chat.getStatus(bobId, false));
+        alice.chat.send(bobId, false, false, "hello");
+        assertEquals(Status.WAITING, alice.chat.getStatus(bobId, false));
+        deliverAll();
+        assertEquals(Status.ENCRYPTED, alice.chat.getStatus(bobId, false));
+        assertEquals(Status.ENCRYPTED, bob.chat.getStatus(alice.user.getId(), false));
+
+        alice.join();
+        assertEquals(Status.WAITING, alice.chat.getStatus(CHANNEL, true));
+        deliverAll();
+        assertEquals(Status.ENCRYPTED, alice.chat.getStatus(CHANNEL, true));
+    }
+
+    @Test
+    void acceptingAKeyRestoresADirectConversationThisClientCreated() {
+        Client alice = new Client("alice");
+        Client bob = new Client("bob");
+        alice.untrusted.add("bob");
+        alice.chat.send(bob.user.getId(), false, false, "dropped");
+        deliverAll();
+        assertEquals(Status.BLOCKED, alice.chat.getStatus(bob.user.getId(), false));
+
+        acceptChangedKey(alice, "bob");
+        assertTrue(alice.chat.send(bob.user.getId(), false, false, "hello"));
+        deliverAll(); // without waiting for a timeout
+
+        assertEquals(List.of("hello"), bob.heard.stream().map(ReceivedMessage::text).toList());
+        assertEquals(Status.ENCRYPTED, alice.chat.getStatus(bob.user.getId(), false));
+    }
+
+    @Test
+    void acceptingAKeyRestoresADirectConversationThisClientWasAddedTo() {
+        Client alice = new Client("alice");
+        Client bob = new Client("bob");
+        bob.untrusted.add("alice");
+        alice.chat.send(bob.user.getId(), false, false, "not readable");
+        deliverAll();
+        assertEquals(Status.BLOCKED, bob.chat.getStatus(alice.user.getId(), false));
+
+        acceptChangedKey(bob, "alice");
+        assertTrue(bob.chat.send(alice.user.getId(), false, false, "hello"));
+        deliverAll();
+
+        assertEquals(List.of("hello"), alice.heard.stream().map(ReceivedMessage::text).toList());
+    }
+
+    @Test
+    void acceptingAKeyRestoresAChannel() {
+        List<Client> all = joined("alice", "bob");
+        Client bob = all.get(1);
+        bob.untrusted.add("carol");
+        Client carol = new Client("carol");
+        carol.join();
+        deliverAll();
+        // alice let carol in, so bob had to leave
+        assertEquals(Status.BLOCKED, bob.chat.getStatus(CHANNEL, true));
+        assertFalse(bob.chat.send(CHANNEL, true, false, "not sent"));
+
+        acceptChangedKey(bob, "carol");
+        assertTrue(bob.chat.send(CHANNEL, true, false, "hello"));
+        deliverAll();
+
+        assertEquals("hello", carol.heard.get(0).text());
+        assertEquals(Set.of("alice", "bob", "carol"), bob.chat.getMemberNames(CHANNEL, true));
+    }
+
+    private static void acceptChangedKey(Client client, String name) {
+        UserKey key = client.chat.getKeys(List.of(name)).get(0);
+        assertEquals("known", key.knownKey());
+        assertTrue(client.chat.acceptKey(name, key.changedKey()));
+        assertNull(client.chat.getKeys(List.of(name)).get(0).changedKey());
     }
 
     @Test
@@ -381,6 +462,32 @@ class EncryptedChatTest {
                 .map(User::getName).findFirst().orElse(null);
     }
 
+    /** Trusts everybody except the given users, until their key is accepted */
+    private static class TestKeys extends KnownKeys {
+        private final Set<String> untrusted;
+
+        TestKeys(Set<String> untrusted) {
+            super(null, "");
+            this.untrusted = untrusted;
+        }
+
+        @Override
+        public boolean isTrusted(MlsMember member) {
+            return !untrusted.contains(member.username());
+        }
+
+        @Override
+        public String getKey(String username) {
+            return "known";
+        }
+
+        @Override
+        public boolean accept(MlsMember member) {
+            untrusted.remove(member.username());
+            return true;
+        }
+    }
+
     private class Client {
         private final User user = new User();
         private final Deque<PortoChatMessage> inbox = new ArrayDeque<>();
@@ -399,7 +506,7 @@ class EncryptedChatTest {
             user.setName(name);
             clients.put(user, this);
             chat = new EncryptedChat(MlsIdentity.generate(name),
-                    member -> !untrusted.contains(member.username()),
+                    new TestKeys(untrusted),
                     EncryptedChatTest.this::usernameOf, this::queue, reported::add);
             chat.start();
         }

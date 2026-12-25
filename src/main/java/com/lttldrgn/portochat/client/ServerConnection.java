@@ -18,6 +18,7 @@ package com.lttldrgn.portochat.client;
 
 import com.lttldrgn.portochat.client.mls.EncryptedChat;
 import com.lttldrgn.portochat.client.mls.EncryptedChat.ReceivedMessage;
+import com.lttldrgn.portochat.client.mls.EncryptedChat.UserKey;
 import com.lttldrgn.portochat.client.mls.IdentityStore;
 import com.lttldrgn.portochat.client.mls.KnownKeys;
 import com.lttldrgn.portochat.client.mls.MlsIdentity;
@@ -42,6 +43,7 @@ import com.lttldrgn.portochat.proto.Portochat.StringList;
 import com.lttldrgn.portochat.proto.Portochat.UserList;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
 import java.util.ResourceBundle;
@@ -159,6 +161,38 @@ public class ServerConnection {
         return sent;
     }
 
+    /**
+     * @param recipientId Name of the channel or id of the user
+     * @param isChannel True if the recipient is a channel
+     */
+    public EncryptedChat.Status getEncryptionStatus(String recipientId, boolean isChannel) {
+        EncryptedChat chat = encryptedChat;
+        return (chat != null ? chat.getStatus(recipientId, isChannel) : EncryptedChat.Status.BLOCKED);
+    }
+
+    /**
+     * @return What is known about the keys of the users (empty if encryption
+     *         isn't available)
+     */
+    public List<UserKey> getKeys(Collection<String> usernames) {
+        EncryptedChat chat = encryptedChat;
+        return (chat != null ? chat.getKeys(usernames) : List.of());
+    }
+
+    /**
+     * Trusts another key for a user than before
+     *
+     * @return false if the key can't be stored
+     */
+    public boolean acceptKey(String username, String key) {
+        EncryptedChat chat = encryptedChat;
+        boolean accepted = chat != null && chat.acceptKey(username, key);
+        if (accepted) {
+            listeners.forEach(ServerDataListener::encryptionStatusChanged);
+        }
+        return accepted;
+    }
+
     public void sendUserListRequest() {
         Portochat.PortoChatMessage message = ProtoUtil.createUserListRequest();
         ProtoMessage protoMessage = new ProtoMessage(message);
@@ -271,6 +305,7 @@ public class ServerConnection {
                         EncryptedChat chat = encryptedChat;
                         if (chat != null) {
                             chat.handle(protoMessage.getMessage());
+                            listeners.forEach(ServerDataListener::encryptionStatusChanged);
                         }
                         break;
                     case PONG:
@@ -394,6 +429,7 @@ public class ServerConnection {
             EncryptedChat chat = encryptedChat;
             if (chat != null) {
                 chat.userGone(id);
+                listeners.forEach(ServerDataListener::encryptionStatusChanged);
             }
         }
 

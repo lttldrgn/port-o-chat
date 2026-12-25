@@ -165,6 +165,13 @@ class ServerConnectionTest {
             assertEquals("not trusted: bob", alice.nextEvent());
             assertFalse(alice.sendTo("bob", "four"));
             assertNull(bob.call("event", "200"));
+
+            // The new key is the one that bob's client shows
+            assertEquals(bob.call("knownKey", "bob"), alice.call("changedKey", "bob"));
+            assertEquals("true", alice.call("accept", "bob"));
+            assertTrue(alice.sendTo("bob", "five"));
+            assertEquals("alice: five (null)", bob.nextEvent());
+            assertEquals(bob.call("knownKey", "bob"), alice.call("knownKey", "bob"));
         }
     }
 
@@ -325,6 +332,10 @@ class ServerConnectionTest {
                         users.getUserByName(command[1]).getId(), false, false, command[2]));
                 case "sendToChannel" -> result = Boolean.toString(
                         connection.sendMessage(command[1], true, false, command[2]));
+                case "knownKey" -> result = connection.getKeys(List.of(command[1])).get(0).knownKey();
+                case "changedKey" -> result = connection.getKeys(List.of(command[1])).get(0).changedKey();
+                case "accept" -> result = Boolean.toString(connection.acceptKey(command[1],
+                        connection.getKeys(List.of(command[1])).get(0).changedKey()));
                 case "join" -> {
                     // The reply shows that the server has handled the join
                     connection.joinChannel(command[1]);

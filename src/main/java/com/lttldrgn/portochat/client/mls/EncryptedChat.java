@@ -31,6 +31,7 @@ import com.lttldrgn.portochat.proto.Portochat.GroupWelcome;
 import com.lttldrgn.portochat.proto.Portochat.MembershipRequest;
 import com.lttldrgn.portochat.proto.Portochat.PortoChatMessage;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -59,6 +60,8 @@ public class EncryptedChat {
     private static final Logger logger = Logger.getLogger(EncryptedChat.class.getName());
 
     private final String username;
+    private final MlsMember self;
+    private final KnownKeys knownKeys;
     private final MlsManager mls;
     private final Function<String, String> usernames;
     private final Consumer<PortoChatMessage> sender;
@@ -70,6 +73,8 @@ public class EncryptedChat {
     private final Set<String> rejected = new HashSet<>();
     /** Users to tell the listener about after the current call */
     private final Set<String> toReport = new HashSet<>();
+    /** The last rejected key of each user that has one */
+    private final Map<String, String> changedKeys = new HashMap<>();
     /** Rejected keys the listener knows about */
     private final Set<MlsMember> reported = new HashSet<>();
 
@@ -82,27 +87,51 @@ public class EncryptedChat {
     public record ReceivedMessage(String sender, String text, boolean isAction, String channel) {
     }
 
+    /** How well a conversation is protected at the moment */
+    public enum Status {
+        /** A direct conversation without messages so far */
+        NOT_STARTED,
+        /** Messages wait until the group is ready */
+        WAITING,
+        ENCRYPTED,
+        /** No messages can be sent, usually because of a changed key */
+        BLOCKED
+    }
+
+    /**
+     * What is known about the key of a user
+     *
+     * @param knownKey The trusted key in hex, null if there is none yet
+     * @param changedKey Another key the user has now, null if there is none
+     */
+    public record UserKey(String username, String knownKey, String changedKey) {
+    }
+
     /** A channel or a direct conversation */
     private static class Conversation {
         private ByteString groupId = null; // null while waiting for the server
         private Long requestId = null; // request our unconfirmed commit is for
         private final List<ChatContent> waiting = new ArrayList<>();
         private boolean blocked = false; // until there is a working group again
+        private ByteString failedGroupId = null; // group we were in according to the server
+        private final Set<String> refused = new HashSet<>(); // users we wouldn't add
         private int rejoins = 0; // since the last sign that the group works
     }
 
     /**
      * @param identity This user's identity
-     * @param verifier Decides which keys to trust
+     * @param knownKeys Decides which keys to trust
      * @param usernames Finds a username by user id, returns null if unknown
      * @param sender Queues a message for the server. Must not block.
      * @param untrustedListener Gets the name of a user whose key was rejected
      */
-    public EncryptedChat(MlsIdentity identity, MemberVerifier verifier,
+    public EncryptedChat(MlsIdentity identity, KnownKeys knownKeys,
             Function<String, String> usernames, Consumer<PortoChatMessage> sender,
             Consumer<String> untrustedListener) {
         username = identity.getUsername();
-        mls = new MlsManager(identity, member -> checkMember(verifier, member));
+        self = identity.toMember();
+        this.knownKeys = knownKeys;
+        mls = new MlsManager(identity, this::checkMember);
         this.usernames = usernames;
         this.sender = sender;
         this.untrustedListener = untrustedListener;
@@ -204,6 +233,80 @@ public class EncryptedChat {
     }
 
     /**
+     * @param destination Name of the channel or id of the user
+     * @param isChannel True if the destination is a channel
+     */
+    public synchronized Status getStatus(String destination, boolean isChannel) {
+        GroupTarget target = (isChannel ? channelTarget(destination) : userTarget(destination));
+        Conversation conversation = conversations.get(target);
+        Status status;
+        if (conversation == null) {
+            // The server starts the group of a channel without being asked
+            status = (isChannel ? Status.WAITING : Status.NOT_STARTED);
+        } else if (conversation.blocked) {
+            status = Status.BLOCKED;
+        } else {
+            status = (isReady(target, conversation) ? Status.ENCRYPTED : Status.WAITING);
+        }
+        return status;
+    }
+
+    /**
+     * Gets the keys of users, so they can be compared with what those users see
+     */
+    public synchronized List<UserKey> getKeys(Collection<String> names) {
+        List<UserKey> keys = new ArrayList<>();
+        for (String name : names) {
+            keys.add(name.equals(username) ? new UserKey(name, self.signatureKey(), null)
+                    : new UserKey(name, knownKeys.getKey(name), changedKeys.get(name)));
+        }
+        return keys;
+    }
+
+    /**
+     * Trusts the changed key of a user, and restores the conversations that
+     * were blocked because of it
+     *
+     * @param name The user
+     * @param key The key that the user of this client has checked
+     *
+     * @return false if the key can't be stored
+     */
+    public synchronized boolean acceptKey(String name, String key) {
+        boolean accepted = knownKeys.accept(new MlsMember(name, key));
+        if (accepted) {
+            changedKeys.remove(name, key);
+            // Warn again if an earlier key comes back
+            reported.removeIf(member -> member.username().equals(name));
+            for (Conversation conversation : conversations.values()) {
+                retry(conversation, name);
+            }
+        }
+        return accepted;
+    }
+
+    private void retry(Conversation conversation, String acceptedName) {
+        ByteString groupId = null;
+        if (conversation.blocked && conversation.failedGroupId != null) {
+            groupId = conversation.failedGroupId;
+        } else if (conversation.groupId != null && conversation.refused.contains(acceptedName)
+                && mls.getMembers(conversation.groupId.toByteArray()).size() == 1) {
+            // With nobody else in the group, the server makes a new one right
+            // away. Otherwise it tries to add the user again by itself.
+            groupId = conversation.groupId;
+            mls.leaveGroup(groupId.toByteArray());
+            conversation.groupId = null;
+        }
+        if (groupId != null) {
+            conversation.blocked = false;
+            conversation.failedGroupId = null;
+            conversation.requestId = null;
+            conversation.rejoins = 0;
+            sender.accept(ProtoUtil.createRejoinGroup(groupId));
+        }
+    }
+
+    /**
      * Handles the messages the server uses to manage groups. Ignores others.
      */
     public void handle(PortoChatMessage message) {
@@ -289,8 +392,11 @@ public class EncryptedChat {
             } else if (isExpectedMember(target, request.getAdd().getUserName())) {
                 change = mls.addMember(groupId, request.getAdd().getUserName(),
                         request.getAdd().getKeyPackage().toByteArray());
-                if (change == null && !rejected.isEmpty() && !target.hasChannel()) {
-                    block(conversation);
+                if (change == null && !rejected.isEmpty()) {
+                    conversation.refused.addAll(rejected);
+                    if (!target.hasChannel()) {
+                        block(conversation);
+                    }
                 }
             } else {
                 logger.log(Level.WARNING, "Refusing to add {0} to a direct conversation",
@@ -349,6 +455,7 @@ public class EncryptedChat {
      * Asks to be added again after a group failed, unless that would fail again
      */
     private void groupFailed(Conversation conversation, ByteString groupId) {
+        conversation.failedGroupId = groupId;
         if (!rejected.isEmpty()) {
             block(conversation);
         } else if (conversation.rejoins < MAX_REJOINS) {
@@ -380,10 +487,13 @@ public class EncryptedChat {
         sender.accept(ProtoUtil.createKeyPackageUpload(keyPackages));
     }
 
-    private boolean checkMember(MemberVerifier verifier, MlsMember member) {
-        boolean trusted = verifier.isTrusted(member);
-        if (!trusted) {
+    private boolean checkMember(MlsMember member) {
+        boolean trusted = knownKeys.isTrusted(member);
+        if (trusted) {
+            changedKeys.remove(member.username());
+        } else {
             rejected.add(member.username());
+            changedKeys.put(member.username(), member.signatureKey());
             // The server keeps trying, which shouldn't repeat the warning
             if (reported.add(member)) {
                 toReport.add(member.username());
@@ -465,6 +575,8 @@ public class EncryptedChat {
         conversation.groupId = null;
         conversation.requestId = null;
         conversation.blocked = false;
+        conversation.failedGroupId = null;
+        conversation.refused.clear();
         return conversation;
     }
 

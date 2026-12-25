@@ -95,6 +95,12 @@ public interface ServerDataListener {
     public void userNotTrusted(String username);
 
     /**
+     * This method is called when the encryption status of any conversation may
+     * have changed
+     */
+    public void encryptionStatusChanged();
+
+    /**
      * This method is called when this user's encryption key can't be loaded.
      * No messages can be sent or received.
      */

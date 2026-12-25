@@ -102,6 +102,22 @@ class KeyFilesTest {
         assertTrue(new KnownKeys(file, "server:2").isTrusted(impostor));
     }
 
+    @Test
+    void acceptedKeyReplacesTheOldOne() throws Exception {
+        Path file = directory.resolve("known-keys");
+        KnownKeys known = new KnownKeys(file, "server:1");
+        MlsMember old = new MlsMember("bob", "aa");
+        MlsMember accepted = new MlsMember("bob", "bb");
+        assertNull(known.getKey("bob"));
+        assertTrue(known.isTrusted(old));
+
+        assertTrue(known.accept(accepted));
+
+        assertEquals("bb", new KnownKeys(file, "server:1").getKey("bob"));
+        assertTrue(known.isTrusted(accepted));
+        assertFalse(known.isTrusted(old));
+    }
+
     private static List<Path> files(Path directory) throws Exception {
         try (Stream<Path> files = Files.list(directory)) {
             return files.toList();
