@@ -29,9 +29,9 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import javax.crypto.SecretKey;
 import com.lttldrgn.portochat.common.User;
 import com.lttldrgn.portochat.common.Util;
-import com.lttldrgn.portochat.common.encryption.EncryptionManager;
 import com.lttldrgn.portochat.common.protocol.DefaultData;
 import com.lttldrgn.portochat.common.network.event.NetEvent;
 import com.lttldrgn.portochat.common.network.event.NetListener;
@@ -62,6 +62,7 @@ public class ConnectionHandler {
     private OutgoingThread outgoingThread = null;
     protected UserDatabase userDatabase = null;
     private User serverUser = null;
+    private ChatHandler chatHandler = null; // only for a client
     private volatile boolean isClientSocket = false;
 
     /*
@@ -90,12 +91,22 @@ public class ConnectionHandler {
         serverUser = new User();
         serverUser.setHost(host);
 
-        serverUser.addHandler(new ChatHandler());
+        chatHandler = new ChatHandler();
+        serverUser.addHandler(chatHandler);
         isClientSocket = true;
         clientSocket = new Socket(host, port);
         startProcessingThreads(clientSocket);
 
         return clientSocket.isConnected();
+    }
+
+    /**
+     * Encrypts a client's connection from now on
+     *
+     * @param secretKey The key received from the server
+     */
+    public void setServerSecretKey(SecretKey secretKey) {
+        chatHandler.setServerSecretKey(secretKey);
     }
 
     /**
@@ -403,8 +414,6 @@ public class ConnectionHandler {
                     theUser.setName("unknown");
                     theUser.setHost(incomingSocket.getInetAddress().getHostName());
                 }
-            } else {
-                EncryptionManager.getInstance().setServerSecretKey(null);
             }
             ProtoMessage userConnectStatus = new ProtoMessage(ProtoUtil.createUserConnectionStatus(theUser, false));
             fireIncomingMessage(incomingSocket, userConnectStatus, true);

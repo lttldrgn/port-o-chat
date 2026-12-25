@@ -485,11 +485,14 @@ public class ServerConnection {
         private void setServerSecretKey(Request request) {
             SecretKey serverSecretKey = encryptionManager.decodeSecretKeyWithPrivateKey(
                     request.getByteData().toByteArray());
-            encryptionManager.setServerSecretKey(serverSecretKey);
-            ProtoMessage protoMessage = new ProtoMessage(ProtoUtil.createServerKeyAccepted(request.getRequestId()));
-            protoMessage.setCanBeEncrypted(false);
-            socket.writeData(protoMessage);
-            sendUsername(ServerConnection.this.username);
+            // The reason is already logged if there is no key
+            if (serverSecretKey != null) {
+                socket.setServerSecretKey(serverSecretKey);
+                ProtoMessage protoMessage = new ProtoMessage(ProtoUtil.createServerKeyAccepted(request.getRequestId()));
+                protoMessage.setCanBeEncrypted(false);
+                socket.writeData(protoMessage);
+                sendUsername(ServerConnection.this.username);
+            }
         }
     }
 }

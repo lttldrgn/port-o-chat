@@ -6,7 +6,19 @@ Port-o-chat is a small and portable chat client and server for LANs or small int
 * Person to person chat
 * Group chat through channels
 * Easily run your own local server
-* Client/server message encryption (for demonstration only, not end to end)
+* End-to-end encrypted messages, in person to person chat and in channels
+* Client/server connection encryption
+
+## Encryption
+
+Messages are encrypted with [MLS](https://www.rfc-editor.org/rfc/rfc9420) (using [Bouncy Castle](https://www.bouncycastle.org/)), so only the members of a conversation can read them. The server can't read messages, but it does see who is connected, who is in which channel, and who sends messages to whom and when.
+
+* The client creates a key for each username and keeps it in the `.port-o-chat` folder in your home directory. The file has no password, and only your account on the computer can read it. Copy the folder if you move to another computer. If the key is lost, others are warned that yours has changed.
+* The first key a client sees for a user is trusted. To be sure that nobody is in between, select **Verify Keys...** in a chat and compare the keys with the other person, by phone or in person.
+* If someone's key changes, encrypted chat with them is blocked until you accept the new key.
+* You can't read messages that were sent before you joined a channel.
+
+This is a hobby project and its encryption has not been reviewed by experts, so don't rely on it for anything important. All clients and the server need to use the same protocol version.
 
 ## Why another chat client?
 

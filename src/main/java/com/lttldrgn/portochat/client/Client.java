@@ -184,6 +184,9 @@ public class Client extends JFrame implements ActionListener,
         userChannelContainerPanel.add(channelPanel);
         setCombinedView();
         
+        contactList.setCellRenderer(GuiUtil.createPlainRenderer());
+        channelList.setCellRenderer(GuiUtil.createPlainRenderer());
+
         // set up listeners
         contactList.addMouseListener(new MouseAdapter() {
             @Override
@@ -431,7 +434,7 @@ public class Client extends JFrame implements ActionListener,
                     channel, myUserName, true);
 
             channelPaneMap.put(channel, pane);
-            tabbedChatPane.add(pane.getPaneTitle(), pane);
+            tabbedChatPane.add(GuiUtil.plainTitle(pane.getPaneTitle()), pane);
             tabbedChatPane.setTabComponentAt(
                 tabbedChatPane.indexOfComponent(pane), 
                 new ButtonTabComponent(tabbedChatPane, this));
@@ -485,7 +488,9 @@ public class Client extends JFrame implements ActionListener,
         } else if (e.getActionCommand().equals(ButtonTabComponent.CLOSE_TAB)) {
             if (e.getSource() instanceof ButtonTabComponent.TabButton tabbutton) {
                 int i = tabbutton.getComponentIndex();
-                String name = tabbedChatPane.getTitleAt(i);
+                // The title can differ from the name
+                String name = (tabbedChatPane.getComponentAt(i) instanceof ChatPane pane
+                        ? pane.getPaneTitle() : tabbedChatPane.getTitleAt(i));
                 if (name.startsWith("#")) {
                     if (connected) {
                         connection.partChannel(name);
@@ -815,7 +820,7 @@ public class Client extends JFrame implements ActionListener,
         ChatPane pane = ChatPane.createChatPane(this, 
                         userName, myUserName, false);
         chatPaneMap.put(userName, pane);
-        tabbedChatPane.add(pane.getPaneTitle(), pane);
+        tabbedChatPane.add(GuiUtil.plainTitle(pane.getPaneTitle()), pane);
         tabbedChatPane.setTabComponentAt(
                 tabbedChatPane.indexOfComponent(pane), 
                 new ButtonTabComponent(tabbedChatPane, this));
@@ -1065,8 +1070,9 @@ public class Client extends JFrame implements ActionListener,
                         showNotSent(chatPaneMap.get(recipient));
                     }
                 } else {
-                    JOptionPane.showMessageDialog(this,
-                            recipient + messages.getString("Client.msg.NotFoundInUserList"),
+                    JLabel notFound = GuiUtil.disableHtml(new JLabel());
+                    notFound.setText(recipient + messages.getString("Client.msg.NotFoundInUserList"));
+                    JOptionPane.showMessageDialog(this, notFound,
                             messages.getString("Client.title.NoSuchUser"), JOptionPane.ERROR_MESSAGE);
                 }
             }

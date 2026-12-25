@@ -18,13 +18,16 @@ package com.lttldrgn.portochat.server;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.net.ServerSocket;
+import java.net.Socket;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -38,6 +41,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
+import javax.crypto.SecretKey;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -45,10 +49,12 @@ import org.junit.jupiter.api.Test;
 import com.google.protobuf.ByteString;
 import com.lttldrgn.portochat.common.User;
 import com.lttldrgn.portochat.common.Settings;
+import com.lttldrgn.portochat.common.encryption.EncryptionManager;
 import com.lttldrgn.portochat.common.network.ConnectionHandler;
 import com.lttldrgn.portochat.common.protocol.DefaultData;
 import com.lttldrgn.portochat.common.protocol.ProtoMessage;
 import com.lttldrgn.portochat.common.protocol.ProtoUtil;
+import com.lttldrgn.portochat.common.protocol.ProtocolHandler;
 import com.lttldrgn.portochat.proto.Portochat.ChatMessage;
 import com.lttldrgn.portochat.proto.Portochat.CreateGroup;
 import com.lttldrgn.portochat.proto.Portochat.ErrorMessage;
@@ -449,6 +455,71 @@ class ServerIntegrationTest {
                 ByteString.copyFromUtf8("commit"), welcome));
         assertTrue(client.waitFor(PortoChatMessage::hasCommitResult).getCommitResult().getAccepted());
         return request;
+    }
+
+    @Test
+    void unencryptedMessagesAreIgnoredAfterKeyExchange() throws Exception {
+        EncryptionManager encryption = EncryptionManager.getInstance();
+        String injected = uniqueName("injected");
+        String genuine = uniqueName("genuine");
+        try (Socket socket = new Socket("127.0.0.1", port)) {
+            socket.setSoTimeout((int) TIMEOUT_MILLIS);
+            writeFrame(socket, null, ProtoUtil.createHello(Settings.PROTOCOL_VERSION));
+            // There is no key yet, so this can't be read
+            writeFrame(socket, encryption.generateServerSecretKey(),
+                    ProtoUtil.createSetUserNameRequest(injected));
+            writeFrame(socket, null, ProtoUtil.createSetPublicKey(encryption.getClientEncodedPublicKey()));
+            PortoChatMessage reply = readFrame(socket, null);
+            while (!reply.hasRequest()) {
+                reply = readFrame(socket, null);
+            }
+            SecretKey key = encryption.decodeSecretKeyWithPrivateKey(
+                    reply.getRequest().getByteData().toByteArray());
+            writeFrame(socket, null, ProtoUtil.createServerKeyAccepted(reply.getRequest().getRequestId()));
+
+            writeFrame(socket, null, ProtoUtil.createSetUserNameRequest(injected));
+            // Nor can the key be replaced
+            writeFrame(socket, null, ProtoUtil.createSetPublicKey(encryption.getClientEncodedPublicKey()));
+            writeFrame(socket, key, ProtoUtil.createSetPublicKey(encryption.getClientEncodedPublicKey()));
+            writeFrame(socket, key, ProtoUtil.createSetUserNameRequest(genuine));
+
+            do {
+                reply = readFrame(socket, key);
+            } while (reply != null && !(reply.hasNotification() && reply.getNotification().hasUserNameSet()));
+            assertNotNull(reply, "Unencrypted reply");
+            assertEquals(genuine, reply.getNotification().getUserNameSet().getName());
+        }
+    }
+
+    /** Writes a message, encrypted unless the key is null */
+    private static void writeFrame(Socket socket, SecretKey key, PortoChatMessage message)
+            throws IOException {
+        byte[] data = new ProtoMessage(message).toByteArray();
+        if (key != null) {
+            data = EncryptionManager.getInstance().encrypt(key, data);
+        }
+        DataOutputStream out = new DataOutputStream(socket.getOutputStream());
+        out.writeShort(data.length + 1);
+        out.writeByte(key != null ? 1 : 0);
+        out.write(data);
+        out.flush();
+    }
+
+    /** Reads a message (null if it isn't encrypted although there is a key) */
+    private static PortoChatMessage readFrame(Socket socket, SecretKey key) throws IOException {
+        DataInputStream in = new DataInputStream(socket.getInputStream());
+        byte[] frame = new byte[in.readUnsignedShort()];
+        in.readFully(frame);
+        PortoChatMessage message = null;
+        if (frame[0] == (key != null ? 1 : 0)) {
+            byte[] data = Arrays.copyOfRange(frame, 1, frame.length);
+            if (key != null) {
+                data = EncryptionManager.getInstance().decrypt(key, data);
+            }
+            message = ((ProtoMessage) ProtocolHandler.getInstance()
+                    .processData(data, data.length).get(0)).getMessage();
+        }
+        return message;
     }
 
     @Test

@@ -226,7 +226,7 @@ public class Server {
             case RESPONSE:
                 Response response = protoMessage.getMessage().getResponse();
                 if (response != null) {
-                    handleResponse(response, socket);
+                    handleResponse(response, user, socket);
                 }
                 break;
             case PING:
@@ -298,8 +298,9 @@ public class Server {
         }
     }
 
-    private void handleResponse(Response response, Socket socket) {
-        if (response.getResponseType().equals(Response.ResponseType.ServerKeyAccepted)) {
+    private void handleResponse(Response response, User user, Socket socket) {
+        if (response.getResponseType().equals(Response.ResponseType.ServerKeyAccepted)
+                && user.getSecretKey() != null) {
             userDatabase.setSocketIsEncrypted(socket, true);
         }
     }
@@ -344,6 +345,11 @@ public class Server {
     }
 
     private void handleSetUserPublicKey(User user, Request request, Socket socket) {
+        if (user.getSecretKey() != null) {
+            // The client couldn't read the new key, or anything after it
+            logger.log(Level.WARNING, "Ignoring another public key from {0}", user);
+            return;
+        }
 
         PublicKey clientPublicKey = encryptionManager.getClientPublicKey(request.getByteData().toByteArray());
         if (clientPublicKey == null) {

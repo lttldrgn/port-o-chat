@@ -39,6 +39,8 @@ public class ChatHandler extends BufferHandler {
             Logger.getLogger(BufferHandler.class.getName());
     private final ProtocolHandler protocolHandler;
     private final EncryptionManager encryptionManager;
+    /** The key for this connection, only used by clients */
+    private volatile SecretKey serverSecretKey = null;
     
     public ChatHandler() {
         super();
@@ -57,10 +59,22 @@ public class ChatHandler extends BufferHandler {
             listenerDataList = new ArrayList<>();
             return false;
         }
+        // Once there is a key, anything unencrypted could come from somebody
+        // else on the network. The server only turns encryption on when it gets
+        // the client's reply to the key, which is the last unencrypted message.
+        boolean encrypted = (buffer[0] == 1);
+        if (encrypted != isEncryptionEnabled(socket)) {
+            // Not a warning: a client that just got its key can still receive
+            // what the server sent to everybody before the reply arrived
+            logger.log(Level.INFO, encrypted ? "Ignoring encrypted message, there is no key yet"
+                    : "Ignoring unencrypted message on an encrypted connection");
+            listenerDataList = new ArrayList<>();
+            return false;
+        }
         int newLength = length-1;
         byte[] parseBuffer = new byte[newLength];
         System.arraycopy(buffer, 1, parseBuffer, 0, newLength);
-        if (buffer[0] == 1 && isEncryptionEnabled(socket)) {
+        if (encrypted) {
             parseBuffer = encryptionManager.decrypt(getSecretKey(socket), parseBuffer);
             if (parseBuffer == null || parseBuffer.length == 0) {
                 logger.log(Level.WARNING, "Ignoring message that could not be decrypted");
@@ -98,13 +112,20 @@ public class ChatHandler extends BufferHandler {
         return outputBuffer;
     }
     
+    /**
+     * Turns on encryption for a client's connection
+     */
+    public void setServerSecretKey(SecretKey serverSecretKey) {
+        this.serverSecretKey = serverSecretKey;
+    }
+
     private boolean isEncryptionEnabled(Socket socket) {
         
         boolean encrypted;
         if (serverHandler) {
             encrypted = UserDatabase.getInstance().isSocketEncrypted(socket);
         } else {
-            encrypted = (encryptionManager.getServerSecretKey() != null);
+            encrypted = (serverSecretKey != null);
         }
         
         return encrypted;
@@ -117,7 +138,7 @@ public class ChatHandler extends BufferHandler {
             User user = UserDatabase.getInstance().getUserOfSocket(socket);
             secretKey = user.getSecretKey();
         } else {
-            secretKey = encryptionManager.getServerSecretKey();
+            secretKey = serverSecretKey;
         }
 
         return secretKey;

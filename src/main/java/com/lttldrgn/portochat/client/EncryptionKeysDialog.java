@@ -103,9 +103,8 @@ public class EncryptionKeysDialog extends JDialog {
     }
 
     private void addKey(UserKey key) {
-        JLabel name = new JLabel();
         // Names come from other users
-        name.putClientProperty("html.disable", Boolean.TRUE);
+        JLabel name = GuiUtil.disableHtml(new JLabel());
         name.setText(key.username().equals(myUserName)
                 ? key.username() + messages.getString("EncryptionKeysDialog.msg.You") : key.username());
         name.setFont(name.getFont().deriveFont(Font.BOLD));

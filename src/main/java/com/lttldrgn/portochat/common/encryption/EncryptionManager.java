@@ -50,7 +50,6 @@ import com.lttldrgn.portochat.common.Util;
 
 /**
  * This class is used to generate encryption keys, encode, and decode.
- * Also, clients can store their keys in here as well for future use.
  * 
  * @author Mike
  */
@@ -67,7 +66,6 @@ public class EncryptionManager {
     private static final OAEPParameterSpec OAEP_PARAMETERS = new OAEPParameterSpec(
             "SHA-256", "MGF1", MGF1ParameterSpec.SHA256, PSource.PSpecified.DEFAULT);
     private static EncryptionManager instance = null;
-    private SecretKey serverSecretKey = null; // used for clients to store in
     private KeyPair clientKeyPair = null;
     private final boolean DEBUG = false;
     
@@ -216,25 +214,6 @@ public class EncryptionManager {
         }
 
         return data;
-    }
-
-    /**
-     * Client's use this method to store the secret key received from the server.
-     * 
-     * @param serverSecretKey The server's secret key
-     */
-    public void setServerSecretKey(SecretKey serverSecretKey) {
-        this.serverSecretKey = serverSecretKey;
-    }
-
-    /**
-     * Client's use this method to retrieve their secret key, which is used
-     * to talk to the server.
-     * 
-     * @return The server's secret key
-     */
-    public SecretKey getServerSecretKey() {
-        return serverSecretKey;
     }
 
     /**

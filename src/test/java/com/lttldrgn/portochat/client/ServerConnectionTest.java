@@ -24,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.lttldrgn.portochat.common.Settings;
 import com.lttldrgn.portochat.common.User;
+import com.lttldrgn.portochat.common.encryption.EncryptionManager;
 import com.lttldrgn.portochat.common.protocol.ProtoMessage;
 import com.lttldrgn.portochat.common.protocol.ProtoUtil;
 import com.lttldrgn.portochat.proto.Portochat.PortoChatMessage;
@@ -38,6 +39,7 @@ import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.PublicKey;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.BlockingQueue;
@@ -47,6 +49,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import javax.crypto.SecretKey;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -88,6 +91,35 @@ class ServerConnectionTest {
             try (Socket client = serverSocket.accept()) {
                 sendUnencrypted(client, ProtoUtil.createChannelDoesNotExistError("#gone"));
                 assertEquals("#gone", missing.get(10, TimeUnit.SECONDS));
+            } finally {
+                connection.disconnect();
+            }
+        }
+    }
+
+    @Test
+    void unencryptedMessagesAreIgnoredAfterKeyExchange() throws Exception {
+        EncryptionManager encryption = EncryptionManager.getInstance();
+        CompletableFuture<Object> missing = new CompletableFuture<>();
+        InetAddress loopback = InetAddress.getLoopbackAddress();
+        try (ServerSocket serverSocket = new ServerSocket(0, 1, loopback)) {
+            ServerConnection connection = new ServerConnection(directory);
+            connection.setUsername("strict");
+            connection.addDataListener(listenFor("channelDoesNotExist", missing));
+            connection.connectToServer(loopback.getHostAddress(), serverSocket.getLocalPort());
+            try (Socket client = serverSocket.accept()) {
+                // Same process, so the client's public key is known here
+                PublicKey clientKey = encryption.getClientPublicKey(encryption.getClientEncodedPublicKey());
+                SecretKey key = encryption.generateServerSecretKey();
+                sendUnencrypted(client, ProtoUtil.createHello(Settings.PROTOCOL_VERSION));
+                sendUnencrypted(client, ProtoUtil.createSetServerSharedKey(
+                        encryption.encryptSecretKeyWithPublicKey(key, clientKey)));
+
+                sendUnencrypted(client, ProtoUtil.createChannelDoesNotExistError("#injected"));
+                send(client, 1, encryption.encrypt(key,
+                        new ProtoMessage(ProtoUtil.createChannelDoesNotExistError("#genuine")).toByteArray()));
+
+                assertEquals("#genuine", missing.get(10, TimeUnit.SECONDS));
             } finally {
                 connection.disconnect();
             }
@@ -240,8 +272,7 @@ class ServerConnectionTest {
 
     /**
      * Runs an {@link IsolatedClient} in its own class loader. Clients can't
-     * share a process otherwise, because the user list and the key for the
-     * connection to the server are singletons.
+     * share a process otherwise, because the user list is a singleton.
      */
     private static class ChatClient {
         private final URLClassLoader loader;
@@ -382,10 +413,13 @@ class ServerConnectionTest {
     }
 
     private static void sendUnencrypted(Socket client, PortoChatMessage message) throws Exception {
-        byte[] data = new ProtoMessage(message).toByteArray();
+        send(client, 0, new ProtoMessage(message).toByteArray());
+    }
+
+    private static void send(Socket client, int encrypted, byte[] data) throws Exception {
         DataOutputStream out = new DataOutputStream(client.getOutputStream());
         out.writeShort(data.length + 1);
-        out.writeByte(0); // not encrypted
+        out.writeByte(encrypted);
         out.write(data);
         out.flush();
     }
