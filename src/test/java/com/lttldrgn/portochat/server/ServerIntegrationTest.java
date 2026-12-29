@@ -475,6 +475,8 @@ class ServerIntegrationTest {
             }
             SecretKey key = encryption.decodeSecretKeyWithPrivateKey(
                     reply.getRequest().getByteData().toByteArray());
+            // The server tells everybody about this user, and can't encrypt that for us yet
+            registeredClient("alice");
             writeFrame(socket, null, ProtoUtil.createServerKeyAccepted(reply.getRequest().getRequestId()));
 
             writeFrame(socket, null, ProtoUtil.createSetUserNameRequest(injected));
@@ -483,9 +485,14 @@ class ServerIntegrationTest {
             writeFrame(socket, key, ProtoUtil.createSetPublicKey(encryption.getClientEncodedPublicKey()));
             writeFrame(socket, key, ProtoUtil.createSetUserNameRequest(genuine));
 
+            // Skip what the server sent before it knew that we have the key
             do {
                 reply = readFrame(socket, key);
-            } while (reply != null && !(reply.hasNotification() && reply.getNotification().hasUserNameSet()));
+            } while (reply == null);
+            // From then on everything has to be encrypted
+            while (reply != null && !(reply.hasNotification() && reply.getNotification().hasUserNameSet())) {
+                reply = readFrame(socket, key);
+            }
             assertNotNull(reply, "Unencrypted reply");
             assertEquals(genuine, reply.getNotification().getUserNameSet().getName());
         }

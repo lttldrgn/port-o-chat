@@ -18,6 +18,8 @@ Messages are encrypted with [MLS](https://www.rfc-editor.org/rfc/rfc9420) (using
 * If someone's key changes, encrypted chat with them is blocked until you accept the new key.
 * You can't read messages that were sent before you joined a channel.
 
+These diagrams show how this works: [key exchange between two users](docs/key-exchange.md), and [joining and leaving a channel](docs/channel-membership.md).
+
 This is a hobby project and its encryption has not been reviewed by experts, so don't rely on it for anything important. All clients and the server need to use the same protocol version.
 
 ## Why another chat client?
