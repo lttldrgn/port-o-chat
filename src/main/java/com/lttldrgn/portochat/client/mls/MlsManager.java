@@ -67,14 +67,22 @@ import org.bouncycastle.mls.protocol.Group;
  * Failures are logged and reported by returning null or false. Always check
  * the result: a null from encrypt must never lead to sending the plain text.
  *
- * Group state is only kept in memory. Not thread safe: EncryptedChat only calls
- * this while holding its own lock.
+ * Group state is only kept in memory. An instance is not thread safe:
+ * EncryptedChat only calls it while holding its own lock. Different instances
+ * can be used at the same time.
  */
 public class MlsManager {
 
     private static final Logger logger = Logger.getLogger(MlsManager.class.getName());
     static final MlsCipherSuite SUITE =
             MlsCipherSuite.BCMLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
+    /**
+     * Held while using Bouncy Castle. Its cipher suites are static and keep the
+     * state of the current calculation, so two threads would corrupt each
+     * other's results, even in different groups or connections. Creating another
+     * suite doesn't help, because decoded messages always use the static one.
+     */
+    private static final Object CRYPTO_LOCK = new Object();
     /** How long messages from before a membership change are still accepted */
     static final long OLD_EPOCH_LIFETIME_NANOS = TimeUnit.SECONDS.toNanos(60);
     /** How many earlier epochs are kept, however recent they are */
@@ -167,17 +175,19 @@ public class MlsManager {
      */
     public byte[] createKeyPackage() {
         byte[] encoded = null;
-        try {
-            AsymmetricCipherKeyPair initKey = SUITE.getHPKE().generatePrivateKey();
-            AsymmetricCipherKeyPair leafKey = SUITE.getHPKE().generatePrivateKey();
-            KeyPackage keyPackage = new KeyPackage(SUITE,
-                    SUITE.getHPKE().serializePublicKey(initKey.getPublic()),
-                    createLeafNode(leafKey), new ArrayList<>(), identity.getPrivateKey());
-            encoded = MLSOutputStream.encode(MLSMessage.keyPackage(keyPackage));
-            unusedKeyPackages.add(new OwnKeyPackage(keyPackage,
-                    SUITE.getHPKE().serializePrivateKey(initKey.getPrivate()), leafKey));
-        } catch (Exception ex) {
-            logger.log(Level.SEVERE, "Unable to create key package", ex);
+        synchronized (CRYPTO_LOCK) {
+            try {
+                AsymmetricCipherKeyPair initKey = SUITE.getHPKE().generatePrivateKey();
+                AsymmetricCipherKeyPair leafKey = SUITE.getHPKE().generatePrivateKey();
+                KeyPackage keyPackage = new KeyPackage(SUITE,
+                        SUITE.getHPKE().serializePublicKey(initKey.getPublic()),
+                        createLeafNode(leafKey), new ArrayList<>(), identity.getPrivateKey());
+                encoded = MLSOutputStream.encode(MLSMessage.keyPackage(keyPackage));
+                unusedKeyPackages.add(new OwnKeyPackage(keyPackage,
+                        SUITE.getHPKE().serializePrivateKey(initKey.getPrivate()), leafKey));
+            } catch (Exception ex) {
+                logger.log(Level.SEVERE, "Unable to create key package", ex);
+            }
         }
         return encoded;
     }
@@ -191,17 +201,19 @@ public class MlsManager {
      */
     public boolean createGroup(byte[] groupId) {
         boolean created = false;
-        if (isInGroup(groupId)) {
-            logger.log(Level.WARNING, "Can't create group, already in it");
-        } else {
-            try {
-                AsymmetricCipherKeyPair leafKey = SUITE.getHPKE().generatePrivateKey();
-                Group group = new Group(groupId, SUITE, leafKey, identity.getPrivateKey(),
-                        createLeafNode(leafKey), new ArrayList<>());
-                groups.put(key(groupId), new GroupState(group));
-                created = true;
-            } catch (Exception ex) {
-                logger.log(Level.SEVERE, "Unable to create group", ex);
+        synchronized (CRYPTO_LOCK) {
+            if (isInGroup(groupId)) {
+                logger.log(Level.WARNING, "Can't create group, already in it");
+            } else {
+                try {
+                    AsymmetricCipherKeyPair leafKey = SUITE.getHPKE().generatePrivateKey();
+                    Group group = new Group(groupId, SUITE, leafKey, identity.getPrivateKey(),
+                            createLeafNode(leafKey), new ArrayList<>());
+                    groups.put(key(groupId), new GroupState(group));
+                    created = true;
+                } catch (Exception ex) {
+                    logger.log(Level.SEVERE, "Unable to create group", ex);
+                }
             }
         }
         return created;
@@ -217,28 +229,30 @@ public class MlsManager {
      */
     public byte[] joinGroup(byte[] welcomeMessage) {
         byte[] joinedId = null;
-        MLSMessage message = decode(welcomeMessage, WireFormat.mls_welcome);
-        if (message != null) {
-            try {
-                OwnKeyPackage own = takeKeyPackage(message.welcome);
-                if (own == null) {
-                    logger.log(Level.WARNING, "Welcome is not for this client");
-                } else {
-                    Group group = new Group(own.initKey(), own.leafKey(),
-                            identity.getPrivateKey(), own.keyPackage(), message.welcome, null,
-                            new HashMap<>(), new HashMap<>());
-                    byte[] groupId = group.getGroupID().clone();
-                    if (isInGroup(groupId)) {
-                        logger.log(Level.WARNING, "Ignoring welcome, already in group");
-                    } else if (hasValidLeafSignatures(group)
-                            && areMembersValid(members(group), List.of())) {
-                        // Bouncy Castle doesn't check either of these when joining
-                        groups.put(key(groupId), new GroupState(group));
-                        joinedId = groupId;
+        synchronized (CRYPTO_LOCK) {
+            MLSMessage message = decode(welcomeMessage, WireFormat.mls_welcome);
+            if (message != null) {
+                try {
+                    OwnKeyPackage own = takeKeyPackage(message.welcome);
+                    if (own == null) {
+                        logger.log(Level.WARNING, "Welcome is not for this client");
+                    } else {
+                        Group group = new Group(own.initKey(), own.leafKey(),
+                                identity.getPrivateKey(), own.keyPackage(), message.welcome, null,
+                                new HashMap<>(), new HashMap<>());
+                        byte[] groupId = group.getGroupID().clone();
+                        if (isInGroup(groupId)) {
+                            logger.log(Level.WARNING, "Ignoring welcome, already in group");
+                        } else if (hasValidLeafSignatures(group)
+                                && areMembersValid(members(group), List.of())) {
+                            // Bouncy Castle doesn't check either of these when joining
+                            groups.put(key(groupId), new GroupState(group));
+                            joinedId = groupId;
+                        }
                     }
+                } catch (Exception ex) {
+                    logger.log(Level.WARNING, "Unable to join group", ex);
                 }
-            } catch (Exception ex) {
-                logger.log(Level.WARNING, "Unable to join group", ex);
             }
         }
         return joinedId;
@@ -256,22 +270,24 @@ public class MlsManager {
      */
     public MembershipChange addMember(byte[] groupId, String username, byte[] keyPackageMessage) {
         MembershipChange change = null;
-        GroupState state = state(groupId);
-        MLSMessage message = decode(keyPackageMessage, WireFormat.mls_key_package);
-        if (state != null && message != null) {
-            try {
-                KeyPackage keyPackage = message.keyPackage;
-                MlsMember member = toMember(keyPackage.getLeafNode());
-                if (keyPackage.getSuite().getSuiteID() != SUITE.getSuiteID()
-                        || !keyPackage.verify()) {
-                    logger.log(Level.WARNING, "Invalid key package");
-                } else if (member == null || !member.username().equals(username)) {
-                    logger.log(Level.WARNING, "Key package is not for {0}", username);
-                } else {
-                    change = commit(state, Proposal.add(keyPackage));
+        synchronized (CRYPTO_LOCK) {
+            GroupState state = state(groupId);
+            MLSMessage message = decode(keyPackageMessage, WireFormat.mls_key_package);
+            if (state != null && message != null) {
+                try {
+                    KeyPackage keyPackage = message.keyPackage;
+                    MlsMember member = toMember(keyPackage.getLeafNode());
+                    if (keyPackage.getSuite().getSuiteID() != SUITE.getSuiteID()
+                            || !keyPackage.verify()) {
+                        logger.log(Level.WARNING, "Invalid key package");
+                    } else if (member == null || !member.username().equals(username)) {
+                        logger.log(Level.WARNING, "Key package is not for {0}", username);
+                    } else {
+                        change = commit(state, Proposal.add(keyPackage));
+                    }
+                } catch (Exception ex) {
+                    logger.log(Level.WARNING, "Invalid key package", ex);
                 }
-            } catch (Exception ex) {
-                logger.log(Level.WARNING, "Invalid key package", ex);
             }
         }
         return change;
@@ -287,20 +303,22 @@ public class MlsManager {
      */
     public MembershipChange removeMember(byte[] groupId, String username) {
         MembershipChange change = null;
-        GroupState state = state(groupId);
-        if (state != null) {
-            LeafIndex leaf = null;
-            for (Map.Entry<Integer, MlsMember> entry : members(state.current).entrySet()) {
-                if (entry.getValue().username().equals(username)) {
-                    leaf = new LeafIndex(entry.getKey());
+        synchronized (CRYPTO_LOCK) {
+            GroupState state = state(groupId);
+            if (state != null) {
+                LeafIndex leaf = null;
+                for (Map.Entry<Integer, MlsMember> entry : members(state.current).entrySet()) {
+                    if (entry.getValue().username().equals(username)) {
+                        leaf = new LeafIndex(entry.getKey());
+                    }
                 }
-            }
-            if (leaf == null) {
-                logger.log(Level.WARNING, "Can't remove {0}, not in group", username);
-            } else if (leaf.equals(state.current.getIndex())) {
-                logger.log(Level.WARNING, "A member can't remove itself");
-            } else {
-                change = commit(state, Proposal.remove(leaf));
+                if (leaf == null) {
+                    logger.log(Level.WARNING, "Can't remove {0}, not in group", username);
+                } else if (leaf.equals(state.current.getIndex())) {
+                    logger.log(Level.WARNING, "A member can't remove itself");
+                } else {
+                    change = commit(state, Proposal.remove(leaf));
+                }
             }
         }
         return change;
@@ -352,25 +370,27 @@ public class MlsManager {
      */
     public boolean processCommit(byte[] groupId, byte[] commit) {
         boolean applied = false;
-        GroupState state = state(groupId);
-        PrivateHeader header = parseHeader(commit, groupId, ContentType.COMMIT);
-        if (state != null && header != null) {
-            Group current = state.current;
-            if (header.epoch() != current.getEpoch()) {
-                logger.log(Level.WARNING, "Commit is for another epoch");
-            } else {
-                try {
-                    Group next = current.handle(commit, null);
-                    Map<Integer, MlsMember> before = members(current);
-                    Map<Integer, MlsMember> after = members(next);
-                    int committer = readSender(current, header);
-                    if (areMembersValid(after, before.values())
-                            && isSameMember(committer, before, after)) {
-                        advance(state, next);
-                        applied = true;
+        synchronized (CRYPTO_LOCK) {
+            GroupState state = state(groupId);
+            PrivateHeader header = parseHeader(commit, groupId, ContentType.COMMIT);
+            if (state != null && header != null) {
+                Group current = state.current;
+                if (header.epoch() != current.getEpoch()) {
+                    logger.log(Level.WARNING, "Commit is for another epoch");
+                } else {
+                    try {
+                        Group next = current.handle(commit, null);
+                        Map<Integer, MlsMember> before = members(current);
+                        Map<Integer, MlsMember> after = members(next);
+                        int committer = readSender(current, header);
+                        if (areMembersValid(after, before.values())
+                                && isSameMember(committer, before, after)) {
+                            advance(state, next);
+                            applied = true;
+                        }
+                    } catch (Exception ex) {
+                        logger.log(Level.WARNING, "Unable to process commit", ex);
                     }
-                } catch (Exception ex) {
-                    logger.log(Level.WARNING, "Unable to process commit", ex);
                 }
             }
         }
@@ -387,12 +407,14 @@ public class MlsManager {
      */
     public byte[] encrypt(byte[] groupId, byte[] content) {
         byte[] encrypted = null;
-        GroupState state = state(groupId);
-        if (state != null) {
-            try {
-                encrypted = MLSOutputStream.encode(state.current.protect(EMPTY, content, 0));
-            } catch (Exception ex) {
-                logger.log(Level.SEVERE, "Unable to encrypt message", ex);
+        synchronized (CRYPTO_LOCK) {
+            GroupState state = state(groupId);
+            if (state != null) {
+                try {
+                    encrypted = MLSOutputStream.encode(state.current.protect(EMPTY, content, 0));
+                } catch (Exception ex) {
+                    logger.log(Level.SEVERE, "Unable to encrypt message", ex);
+                }
             }
         }
         return encrypted;
@@ -410,22 +432,24 @@ public class MlsManager {
      */
     public DecryptedMessage decrypt(byte[] groupId, byte[] message) {
         DecryptedMessage decrypted = null;
-        GroupState state = state(groupId);
-        PrivateHeader header = parseHeader(message, groupId, ContentType.APPLICATION);
-        if (state != null && header != null) {
-            Group group = findEpoch(state, header.epoch());
-            if (group == null) {
-                logger.log(Level.WARNING, "Message is from an unknown or expired epoch");
-            } else {
-                try {
-                    // This also checks that the member named in the sender data
-                    // signed the message, so the sender can be relied on afterwards
-                    byte[] content = group.unprotect(
-                            (MLSMessage) MLSInputStream.decode(message, MLSMessage.class))[1];
-                    MlsMember sender = members(group).get(readSender(group, header));
-                    decrypted = new DecryptedMessage(sender, content);
-                } catch (Exception ex) {
-                    logger.log(Level.WARNING, "Unable to decrypt message", ex);
+        synchronized (CRYPTO_LOCK) {
+            GroupState state = state(groupId);
+            PrivateHeader header = parseHeader(message, groupId, ContentType.APPLICATION);
+            if (state != null && header != null) {
+                Group group = findEpoch(state, header.epoch());
+                if (group == null) {
+                    logger.log(Level.WARNING, "Message is from an unknown or expired epoch");
+                } else {
+                    try {
+                        // This also checks that the member named in the sender data
+                        // signed the message, so the sender can be relied on afterwards
+                        byte[] content = group.unprotect(
+                                (MLSMessage) MLSInputStream.decode(message, MLSMessage.class))[1];
+                        MlsMember sender = members(group).get(readSender(group, header));
+                        decrypted = new DecryptedMessage(sender, content);
+                    } catch (Exception ex) {
+                        logger.log(Level.WARNING, "Unable to decrypt message", ex);
+                    }
                 }
             }
         }

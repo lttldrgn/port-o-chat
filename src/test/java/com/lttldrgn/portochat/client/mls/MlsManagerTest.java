@@ -29,6 +29,9 @@ import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.logging.Handler;
 import java.util.logging.LogRecord;
@@ -414,6 +417,42 @@ class MlsManagerTest {
         assertEquals(bobIdentity.toMember(), restored.toMember());
         assertArrayEquals(bobIdentity.getPrivateKey(), restored.getPrivateKey());
         assertNull(MlsIdentity.fromPrivateKey("bob", new byte[3]));
+    }
+
+    @Test
+    void clientsCanBeUsedOnDifferentThreads() throws Exception {
+        List<Future<Integer>> results = new ArrayList<>();
+        try (ExecutorService threads = Executors.newFixedThreadPool(4)) {
+            for (int i = 0; i < 4; i++) {
+                results.add(threads.submit(MlsManagerTest::countDelivered));
+            }
+        }
+        for (Future<Integer> result : results) {
+            assertEquals(20, result.get());
+        }
+    }
+
+    /**
+     * Sends a message in each of 20 new groups
+     *
+     * @return How many of the messages arrived
+     */
+    private static int countDelivered() {
+        MlsManager sender = new MlsManager(MlsIdentity.generate("sender"), member -> true);
+        MlsManager receiver = new MlsManager(MlsIdentity.generate("receiver"), member -> true);
+        int delivered = 0;
+        for (byte i = 0; i < 20; i++) {
+            byte[] group = {i};
+            sender.createGroup(group);
+            MembershipChange change = sender.addMember(group, "receiver", receiver.createKeyPackage());
+            sender.commitAccepted(group);
+            receiver.joinGroup(change.welcome());
+            DecryptedMessage message = receiver.decrypt(group, sender.encrypt(group, bytes("hello")));
+            if (message != null && text(message).equals("hello")) {
+                delivered++;
+            }
+        }
+        return delivered;
     }
 
     /**
