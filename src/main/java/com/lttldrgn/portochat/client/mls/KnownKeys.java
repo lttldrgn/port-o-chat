@@ -101,7 +101,8 @@ public class KnownKeys implements MemberVerifier {
     }
 
     /**
-     * Reads the file every time, since other running clients also add to it
+     * Reads the file every time, since other running clients with the same login
+     * also add to it
      *
      * @param username Name of the user
      *

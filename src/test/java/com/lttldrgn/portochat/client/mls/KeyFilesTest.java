@@ -118,6 +118,23 @@ class KeyFilesTest {
         assertFalse(known.isTrusted(old));
     }
 
+    @Test
+    void acceptedKeyIsOnlyTrustedByThatLogin() {
+        IdentityStore store = new IdentityStore(directory);
+        KnownKeys alice = store.getKnownKeys("alice", "server:1");
+        KnownKeys carol = store.getKnownKeys("carol", "server:1");
+        MlsMember old = new MlsMember("bob", "aa");
+        MlsMember changed = new MlsMember("bob", "bb");
+        assertTrue(alice.isTrusted(old));
+        assertTrue(carol.isTrusted(old));
+
+        assertTrue(alice.accept(changed));
+
+        assertTrue(store.getKnownKeys("alice", "server:1").isTrusted(changed));
+        assertFalse(carol.isTrusted(changed));
+        assertTrue(carol.isTrusted(old));
+    }
+
     private static List<Path> files(Path directory) throws Exception {
         try (Stream<Path> files = Files.list(directory)) {
             return files.toList();

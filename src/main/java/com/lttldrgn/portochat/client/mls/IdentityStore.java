@@ -38,7 +38,7 @@ import java.util.logging.Logger;
 
 /**
  * Keeps the signature key of each username in a file that only the current
- * operating system user can read
+ * operating system user can read, and finds the file with the keys that username trusts
  */
 public class IdentityStore {
 
@@ -81,6 +81,26 @@ public class IdentityStore {
             logger.log(Level.SEVERE, "Unable to load or store the encryption identity", ex);
         }
         return identity;
+    }
+
+    /**
+     * Gets the keys of other users that a user trusts. Each username has its own
+     * file, so accepting a changed key doesn't accept it for this computer's other
+     * logins.
+     *
+     * @param username Name of the user that is logged in
+     * @param server The address of the server
+     *
+     * @return The known keys (null if the file can't be determined)
+     */
+    public KnownKeys getKnownKeys(String username, String server) {
+        KnownKeys knownKeys = null;
+        try {
+            knownKeys = new KnownKeys(directory.resolve("known-keys-" + hash(username)), server);
+        } catch (NoSuchAlgorithmException ex) {
+            logger.log(Level.SEVERE, "Unable to find the known keys", ex);
+        }
+        return knownKeys;
     }
 
     /**

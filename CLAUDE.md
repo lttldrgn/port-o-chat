@@ -61,7 +61,7 @@ Every channel and every direct conversation is an MLS group (RFC 9420). The serv
 
 - `EncryptedChat` is the client's side of the protocol for one connection: it answers the server's requests, queues messages until a group is ready, and encrypts and decrypts. It is synchronized; don't call listeners while holding its lock.
 - `MlsManager` wraps Bouncy Castle. It logs errors and returns `null` or `false` rather than throwing. If encrypting fails, the message must not be sent. Bouncy Castle's cipher suites are static and not thread safe, so `MlsManager` holds a process-wide lock while using them.
-- `IdentityStore` keeps this user's key for each username, and `KnownKeys` the first key seen for every other user of a server. Both use `ClientSettings.DIRECTORY` (`~/.port-o-chat`). A changed key is rejected until the user accepts it.
+- `IdentityStore` keeps this user's key for each username, and `KnownKeys` the first key seen for every other user of a server. Each login has its own known keys file, so accepting a changed key only affects that login. Both use `ClientSettings.DIRECTORY` (`~/.port-o-chat`). A changed key is rejected until the user accepts it.
 - On the server, `GroupManager` picks one member at a time to make a change (`MembershipRequest` -> `GroupCommit` -> `CommitResult`), passes the commit to the other members and sends a `GroupWelcome` to a new one. If a member doesn't answer in time, it asks the next.
 - Group state is only kept in memory. A client that can't follow a group sends `RejoinGroup`.
 - The sender of a message is taken from its signature, never from `senderId`.

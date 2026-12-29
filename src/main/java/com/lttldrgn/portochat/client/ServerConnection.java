@@ -486,14 +486,15 @@ public class ServerConnection {
          *
          * @param name The name the server accepted
          *
-         * @return The encrypted chat (null if the user's identity can't be loaded)
+         * @return The encrypted chat (null if the user's identity or known keys can't be loaded)
          */
         private EncryptedChat createEncryptedChat(String name) {
             EncryptedChat chat = null;
-            MlsIdentity identity = new IdentityStore(settingsDirectory).loadOrCreate(name);
-            if (identity != null) {
-                chat = new EncryptedChat(identity,
-                        new KnownKeys(settingsDirectory.resolve("known-keys"), serverName),
+            IdentityStore store = new IdentityStore(settingsDirectory);
+            MlsIdentity identity = store.loadOrCreate(name);
+            KnownKeys knownKeys = store.getKnownKeys(name, serverName);
+            if (identity != null && knownKeys != null) {
+                chat = new EncryptedChat(identity, knownKeys,
                         this::findUsername,
                         (message) -> {
                             ConnectionHandler current = socket;
