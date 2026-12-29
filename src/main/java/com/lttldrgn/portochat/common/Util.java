@@ -48,22 +48,6 @@ public class Util {
         return LocalDateTime.now().format(TIMESTAMP_FORMAT);
     }
 
-    public static String byteArrayToHexString(byte[] data) {
-        StringBuilder sb = new StringBuilder(data.length * 2);
-        for (int i = 0; i < data.length; i++) {
-            if ((i % 24) == 0) {
-                sb.append("\n\t");
-            }
-            int v = data[i] & 0xff;
-            if (v < 16) {
-                sb.append('0');
-            }
-            sb.append(Integer.toHexString(v));
-            sb.append(" ");
-        }
-        return sb.toString().toUpperCase();
-    }
-
     public static byte[] concat(byte[] a, byte[] b) {
         byte[] c = new byte[a.length + b.length];
         System.arraycopy(a, 0, c, 0, a.length);

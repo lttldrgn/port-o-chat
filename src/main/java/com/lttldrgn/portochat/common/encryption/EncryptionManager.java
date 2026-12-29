@@ -56,7 +56,7 @@ import com.lttldrgn.portochat.common.Util;
 public class EncryptionManager {
 
     private static final Logger logger =
-            Logger.getLogger(Logger.class.getName());
+            Logger.getLogger(EncryptionManager.class.getName());
     private static final String AES_TRANSFORMATION = "AES/GCM/NoPadding";
     private static final int AES_KEY_BITS = 256;
     private static final int GCM_TAG_BITS = 128;
@@ -121,10 +121,6 @@ public class EncryptionManager {
      */
     public byte[] encrypt(SecretKey secretKey, byte[] data) {
         byte[] ivCipherData = null;
-        if (logger.isLoggable(Level.FINEST)) {
-            logger.log(Level.FINEST, "\nencrypt(data) ->" + "\ndata:{0}",
-                    Util.byteArrayToHexString(data));
-        }
 
         try {
             Cipher cipher = Cipher.getInstance(AES_TRANSFORMATION);
@@ -144,13 +140,7 @@ public class EncryptionManager {
             encryptedData.setIvBytes(ivBytes);
             encryptedData.setEncryptedByteArray(encryptedByteArray);
             ivCipherData = encryptedData.getByteArray();
-            if (logger.isLoggable(Level.FINEST)) {
-                logger.log(Level.FINEST, "encryptedData[{0}]:{1}", 
-                    new Object[]{
-                        encryptedData.getByteArray().length,
-                        Util.byteArrayToHexString(encryptedData.getByteArray())});
-                
-            }
+
         } catch (NoSuchAlgorithmException | NoSuchPaddingException | InvalidKeyException | 
                 IllegalBlockSizeException | BadPaddingException | InvalidParameterSpecException ex) {
             logger.log(Level.SEVERE, "Unable to encrypt message!", ex);
@@ -169,14 +159,6 @@ public class EncryptionManager {
      */
     public byte[] decrypt(SecretKey secretKey, byte[] encryptedBytes) {
         byte[] data = new byte[0];
-
-        if (logger.isLoggable(Level.FINEST)) {
-            logger.log(Level.FINEST,"\ndecrypt(encryptedData) ->"
-                    + "\nencryptedData:[{0}]:{1}", 
-                    new Object[]{
-                        encryptedBytes.length,
-                        Util.byteArrayToHexString(encryptedBytes)});
-        }
         
         try {
             int remainingBytes = encryptedBytes.length;
@@ -207,10 +189,6 @@ public class EncryptionManager {
                 InvalidAlgorithmParameterException | IllegalBlockSizeException | BadPaddingException ex) {
             logger.log(Level.SEVERE, "Unable to decrypt data", ex);
             data = new byte[0];
-        }
-
-        if (logger.isLoggable(Level.FINEST)) {
-            logger.log(Level.FINEST, "data:{0}", Util.byteArrayToHexString(data));
         }
 
         return data;
@@ -358,17 +336,9 @@ public class EncryptionManager {
         try {
             Cipher privateCipher = Cipher.getInstance(RSA_TRANSFORMATION);
             privateCipher.init(Cipher.DECRYPT_MODE, getClientPrivateKey(), OAEP_PARAMETERS);
-            if (logger.isLoggable(Level.FINEST)) {
-                logger.log(Level.FINEST, "encodedEncryptedSecretKey: {0}",
-                        Util.byteArrayToHexString(encodedEncryptedSecretKey));
-            }
             
             byte[] encodedSecretKey =
                     privateCipher.doFinal(encodedEncryptedSecretKey);
-            if (logger.isLoggable(Level.FINEST)) {
-                logger.log(Level.FINEST, "encodedSecretKey: {0}", 
-                        Util.byteArrayToHexString(encodedSecretKey));
-            }
             secretKey = new SecretKeySpec(encodedSecretKey, "AES");
         } catch (NoSuchAlgorithmException | NoSuchPaddingException | InvalidKeyException | 
                 InvalidAlgorithmParameterException | IllegalBlockSizeException | BadPaddingException ex) {

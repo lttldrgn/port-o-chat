@@ -31,7 +31,6 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 import javax.crypto.SecretKey;
 import com.lttldrgn.portochat.common.User;
-import com.lttldrgn.portochat.common.Util;
 import com.lttldrgn.portochat.common.protocol.DefaultData;
 import com.lttldrgn.portochat.common.network.event.NetEvent;
 import com.lttldrgn.portochat.common.network.event.NetListener;
@@ -501,8 +500,8 @@ public class ConnectionHandler {
                         DataOutputStream dos = new DataOutputStream(
                                 netData.socket.getOutputStream());
                         if (logger.isLoggable(Level.FINEST)) {
-                            logger.log(Level.FINEST, "{0} is writing:{1}",
-                                    new Object[]{handler, Util.byteArrayToHexString(data)});
+                            logger.log(Level.FINEST, "{0} is writing {1} bytes",
+                                    new Object[]{handler, data.length});
                         }
                         dos.writeShort(data.length);
                         dos.write(data);
@@ -578,8 +577,8 @@ public class ConnectionHandler {
         public String toString() {
             StringBuilder sb = new StringBuilder();
             sb.append(socket.getInetAddress());
-            sb.append("> ");
-            sb.append(Util.byteArrayToHexString(data));
+            sb.append("> Length: ");
+            sb.append(data.length);
             
             return sb.toString();
         }

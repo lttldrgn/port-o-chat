@@ -28,7 +28,6 @@ import java.util.logging.Logger;
 import javax.crypto.SecretKey;
 import com.lttldrgn.portochat.common.Settings;
 import com.lttldrgn.portochat.common.User;
-import com.lttldrgn.portochat.common.Util;
 import com.lttldrgn.portochat.common.encryption.EncryptionManager;
 import com.lttldrgn.portochat.common.protocol.DefaultData;
 import com.lttldrgn.portochat.common.network.event.NetEvent;
@@ -62,7 +61,7 @@ public class Server {
     private final TimerTask task;
     private final GroupManager groupManager;
     private static final int CLIENT_POLL_INTERVAL_MILLIS = 60000;
-    
+
     /**
      * Public constructor
      */
@@ -263,39 +262,37 @@ public class Server {
                 logger.log(Level.INFO, "Message type not supported: {0}", protoMessage.getMessage().getApplicationMessageCase());
         }
     }
+
     private void handleRequest(User user, Request request, Socket socket) {
         switch (request.getRequestType()) {
             case ChannelJoin:
                 handleChannelJoinRequest(user, request);
                 break;
-            case ChannelList:
-            {
+            case ChannelList: {
                 PortoChatMessage channelList = ProtoUtil.createChannelList(channelDatabase.getListOfChannels());
                 ProtoMessage protoMessage = new ProtoMessage(channelList);
                 connection.writeData(socket, protoMessage);
             }
-                break;
-            case ChannelUserList:
-            {
+            break;
+            case ChannelUserList: {
                 String channel = request.getStringRequestData().getValue();
                 PortoChatMessage channelUserList = ProtoUtil.createUserList(channelDatabase.getUsersInChannel(channel), channel);
                 ProtoMessage protoMessage = new ProtoMessage(channelUserList);
                 connection.writeData(socket, protoMessage);
             }
-                break;
+            break;
             case SetUserName:
                 handleSetUserNameRequest(user, request.getStringRequestData().getValue(), socket);
                 break;
             case SetUserPublicKey:
                 handleSetUserPublicKey(user, request, socket);
                 break;
-            case UserList:
-            {
+            case UserList: {
                 PortoChatMessage userList = ProtoUtil.createUserList(userDatabase.getUserList(), null);
                 ProtoMessage protoMessage = new ProtoMessage(userList);
                 connection.writeData(socket, protoMessage);
             }
-                break;
+            break;
             default:
                 logger.log(Level.INFO, "Unhandled request type: {0}", request.getRequestType());
                 break;
@@ -308,6 +305,7 @@ public class Server {
             userDatabase.setSocketIsEncrypted(socket, true);
         }
     }
+
     private void handleSetUserNameRequest(User user, String newName, Socket socket) {
         // Set user info
         String oldUserName = user.getName();
@@ -361,10 +359,6 @@ public class Server {
             return;
         }
         SecretKey secretKey = encryptionManager.generateServerSecretKey();
-        if (logger.isLoggable(Level.FINEST)) {
-            logger.log(Level.FINEST, "public: {0}",
-                    Util.byteArrayToHexString(clientPublicKey.getEncoded()));
-        }
 
         // Encode the private key using the client's public key
         byte[] encodedEncryptedSecretKey
@@ -474,7 +468,7 @@ public class Server {
         sendToAllSockets(userSocketList, connectStatus);
 
         // Log the connection
-        logger.info(userConnection.toString());
+        logger.fine(userConnection.toString());
     }
 
     private void handleChatMessage(ChatMessage chatMessage, Socket socket, User user) {
@@ -521,6 +515,7 @@ public class Server {
         missingUser.setId(userId);
         connection.writeData(socket, new ProtoMessage(ProtoUtil.createUserDoesNotExist(missingUser)));
     }
+
     private void sendToAllSockets(List<Socket> userSocketList, DefaultData data) {
         if (userSocketList != null && !userSocketList.isEmpty()) {
             for (Socket userSocket : userSocketList) {
@@ -531,7 +526,7 @@ public class Server {
 
     /**
      * Notifies of channel status change (creation/deletions)
-     * 
+     *
      * @param channel
      * @param created true if created, false if deleted
      */

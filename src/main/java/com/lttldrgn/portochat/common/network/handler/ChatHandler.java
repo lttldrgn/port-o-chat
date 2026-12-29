@@ -36,7 +36,7 @@ import com.lttldrgn.portochat.server.UserDatabase;
 public class ChatHandler extends BufferHandler {
 
     private static final Logger logger =
-            Logger.getLogger(BufferHandler.class.getName());
+            Logger.getLogger(ChatHandler.class.getName());
     private final ProtocolHandler protocolHandler;
     private final EncryptionManager encryptionManager;
     /** The key for this connection, only used by clients */
