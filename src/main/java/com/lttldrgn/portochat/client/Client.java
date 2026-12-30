@@ -722,8 +722,10 @@ public class Client extends JFrame implements ActionListener,
             SwingUtilities.invokeLater(new Runnable() {
                 @Override
                 public void run() {
-                    String name = JOptionPane.showInputDialog(Client.this, 
-                        "\"" + username + "\"" + messages.getString("Client.msg.AlreadyInUseEnterAnotherName"), 
+                    // The name comes from the server
+                    JLabel nameInUse = GuiUtil.createPlainLabel("\"" + username + "\""
+                            + messages.getString("Client.msg.AlreadyInUseEnterAnotherName"));
+                    String name = JOptionPane.showInputDialog(Client.this, nameInUse,
                         messages.getString("Client.title.ChooseAnotherName"), JOptionPane.ERROR_MESSAGE);
                     if (name != null) {
                         connection.sendUsername(name);
@@ -1085,8 +1087,8 @@ public class Client extends JFrame implements ActionListener,
                         showNotSent(chatPaneMap.get(recipient));
                     }
                 } else {
-                    JLabel notFound = GuiUtil.disableHtml(new JLabel());
-                    notFound.setText(recipient + messages.getString("Client.msg.NotFoundInUserList"));
+                    JLabel notFound = GuiUtil.createPlainLabel(
+                            recipient + messages.getString("Client.msg.NotFoundInUserList"));
                     JOptionPane.showMessageDialog(this, notFound,
                             messages.getString("Client.title.NoSuchUser"), JOptionPane.ERROR_MESSAGE);
                 }

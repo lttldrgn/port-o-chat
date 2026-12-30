@@ -609,7 +609,7 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
      * 
      * @param message The message to process
      */
-    private void processInputMessage(String message) {
+    void processInputMessage(String message) {
         
         // Check for an action
         boolean action = message.startsWith(Settings.COMMAND_PREFIX + "me");
@@ -627,12 +627,12 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
             String insertText;
             if (action) {
                 insertText = "<span class=\"boldaction\">"
-                        + Util.getTimestamp() + " " + myUserName
+                        + Util.getTimestamp() + " " + GuiUtil.escapeHtml(myUserName)
                         + ": </span>" + "<span class=\"action\">"
                         + GuiUtil.escapeHtml(message) + "</span><br>";
             } else {
                 insertText = "<b>" + Util.getTimestamp() + " "
-                        + myUserName + ": </b>" + convertLinks(message)
+                        + GuiUtil.escapeHtml(myUserName) + ": </b>" + convertLinks(message)
                         + "<br>";
 
             }
