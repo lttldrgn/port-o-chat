@@ -29,9 +29,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import javax.crypto.SecretKey;
 import com.lttldrgn.portochat.common.User;
-import com.lttldrgn.portochat.common.Util;
-import com.lttldrgn.portochat.common.encryption.EncryptionManager;
 import com.lttldrgn.portochat.common.protocol.DefaultData;
 import com.lttldrgn.portochat.common.network.event.NetEvent;
 import com.lttldrgn.portochat.common.network.event.NetListener;
@@ -49,6 +48,8 @@ import com.lttldrgn.portochat.server.UserDatabase;
 public class ConnectionHandler {
 
     private static final Logger logger = Logger.getLogger(ConnectionHandler.class.getName());
+    /** Largest frame that fits the unsigned short length prefix */
+    static final int MAX_FRAME_LENGTH = 65535;
     private String name = "TCPSocket";
     
     private Socket clientSocket = null;
@@ -60,6 +61,7 @@ public class ConnectionHandler {
     private OutgoingThread outgoingThread = null;
     protected UserDatabase userDatabase = null;
     private User serverUser = null;
+    private ChatHandler chatHandler = null; // only for a client
     private volatile boolean isClientSocket = false;
 
     /*
@@ -76,24 +78,35 @@ public class ConnectionHandler {
     /**
      * This method connects to a specified host and port. Call this only once
      * per instance. Create a new ConnectionHandler to reconnect.
-     * 
+     *
      * @param host the hostname
      * @param port the port number
-     * 
+     *
      * @return true if successful
-     * @throws java.io.IOException
+     *
+     * @throws IOException If the connection can't be made
      */
     public boolean connect(String host, int port) throws IOException {
 
         serverUser = new User();
         serverUser.setHost(host);
 
-        serverUser.addHandler(new ChatHandler());
+        chatHandler = new ChatHandler();
+        serverUser.addHandler(chatHandler);
         isClientSocket = true;
         clientSocket = new Socket(host, port);
         startProcessingThreads(clientSocket);
 
         return clientSocket.isConnected();
+    }
+
+    /**
+     * Encrypts a client's connection from now on
+     *
+     * @param secretKey The key received from the server
+     */
+    public void setServerSecretKey(SecretKey secretKey) {
+        chatHandler.setServerSecretKey(secretKey);
     }
 
     /**
@@ -124,14 +137,38 @@ public class ConnectionHandler {
         }
     }
 
-    /*
+    /**
      * This method writes the data to the specified socket
-     * 
+     *
      * @param socket The socket
      * @param defaultData the data to be sent
      */
     public void writeData(Socket socket, DefaultData defaultData) {
+        writeData(socket, defaultData, false);
+    }
+
+    /**
+     * Writes a last message to the socket. The remote end then sees the end of
+     * the stream, and the connection is cleaned up once it closes its side.
+     * Closing the socket here instead could discard the message.
+     *
+     * @param socket The socket
+     * @param defaultData the data to be sent
+     */
+    public void writeLastData(Socket socket, DefaultData defaultData) {
+        writeData(socket, defaultData, true);
+    }
+
+    /**
+     * Queues a message for the outgoing thread
+     *
+     * @param socket The socket
+     * @param defaultData The data to be sent
+     * @param last True to end the stream after this message
+     */
+    private void writeData(Socket socket, DefaultData defaultData, boolean last) {
         NetData netData = new NetData();
+        netData.last = last;
         netData.socket = socket;
         defaultData.populate();
         netData.data = defaultData.toByteArray();
@@ -174,7 +211,7 @@ public class ConnectionHandler {
      * Fires incoming messages
      * 
      * @param socket The socket this message came from
-     * @param defulatData the data to be sent
+     * @param defaultData the data that was received or generated
      * @param local true if the data was generated locally rather than received from the network
      */
     private void fireIncomingMessage(Socket socket, DefaultData defaultData, boolean local) {
@@ -260,8 +297,9 @@ public class ConnectionHandler {
 
         /**
          * Read a single message from the stream
-         * @param bis
-         * @return 
+         *
+         * @return The message without its length prefix (null if the connection
+         *         was closed or failed)
          */
         private byte[] readMessage() {
             byte buffer[];
@@ -384,8 +422,6 @@ public class ConnectionHandler {
                     theUser.setName("unknown");
                     theUser.setHost(incomingSocket.getInetAddress().getHostName());
                 }
-            } else {
-                EncryptionManager.getInstance().setServerSecretKey(null);
             }
             ProtoMessage userConnectStatus = new ProtoMessage(ProtoUtil.createUserConnectionStatus(theUser, false));
             fireIncomingMessage(incomingSocket, userConnectStatus, true);
@@ -412,6 +448,11 @@ public class ConnectionHandler {
                     user = userDatabase.getUserOfSocket(netData.socket);
                     try {
                         writeNetData(netData, user);
+                        if (netData.last) {
+                            netData.socket.shutdownOutput();
+                        }
+                    } catch (IOException ex) {
+                        reportError(user, Level.INFO, "Error ending output", ex);
                     } catch (RuntimeException ex) {
                         // drop this message but keep the thread alive, since
                         // it services every socket on the server
@@ -449,13 +490,18 @@ public class ConnectionHandler {
 
                 data = handler.processOutgoing(netData);
 
-                if (data != null) {
+                if (data != null && data.length > MAX_FRAME_LENGTH) {
+                    // The length prefix would be cut off, and the remote end
+                    // couldn't make sense of anything sent after this
+                    logger.log(Level.SEVERE, "Message of {0} bytes is too long, dropped",
+                            data.length);
+                } else if (data != null) {
                     try {
                         DataOutputStream dos = new DataOutputStream(
                                 netData.socket.getOutputStream());
                         if (logger.isLoggable(Level.FINEST)) {
-                            logger.log(Level.FINEST, "{0} is writing:{1}",
-                                    new Object[]{handler, Util.byteArrayToHexString(data)});
+                            logger.log(Level.FINEST, "{0} is writing {1} bytes",
+                                    new Object[]{handler, data.length});
                         }
                         dos.writeShort(data.length);
                         dos.write(data);
@@ -525,13 +571,14 @@ public class ConnectionHandler {
         public Socket socket = null;
         public byte[] data = null;
         public boolean canBeEncrypted;
+        private boolean last = false;
         
         @Override
         public String toString() {
             StringBuilder sb = new StringBuilder();
             sb.append(socket.getInetAddress());
-            sb.append("> ");
-            sb.append(Util.byteArrayToHexString(data));
+            sb.append("> Length: ");
+            sb.append(data.length);
             
             return sb.toString();
         }

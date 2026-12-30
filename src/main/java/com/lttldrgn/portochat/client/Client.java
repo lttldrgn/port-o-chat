@@ -37,6 +37,7 @@ import java.net.ConnectException;
 import java.net.UnknownHostException;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map.Entry;
 import java.util.ResourceBundle;
@@ -67,6 +68,7 @@ import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
 import javax.swing.Timer;
 import javax.swing.event.ChangeEvent;
+import com.lttldrgn.portochat.client.mls.EncryptedChat;
 import com.lttldrgn.portochat.client.util.VersionChecker;
 import com.lttldrgn.portochat.common.User;
 import com.lttldrgn.portochat.server.ServerLauncherGUI;
@@ -182,6 +184,9 @@ public class Client extends JFrame implements ActionListener,
         userChannelContainerPanel.add(channelPanel);
         setCombinedView();
         
+        contactList.setCellRenderer(GuiUtil.createPlainRenderer());
+        channelList.setCellRenderer(GuiUtil.createPlainRenderer());
+
         // set up listeners
         contactList.addMouseListener(new MouseAdapter() {
             @Override
@@ -429,12 +434,13 @@ public class Client extends JFrame implements ActionListener,
                     channel, myUserName, true);
 
             channelPaneMap.put(channel, pane);
-            tabbedChatPane.add(pane.getPaneTitle(), pane);
+            tabbedChatPane.add(GuiUtil.plainTitle(pane.getPaneTitle()), pane);
             tabbedChatPane.setTabComponentAt(
                 tabbedChatPane.indexOfComponent(pane), 
                 new ButtonTabComponent(tabbedChatPane, this));
             connection.joinChannel(channel);
             connection.requestUsersInChannel(channel);
+            pane.updateEncryptionStatus();
             updateCurrentView();
         }
         
@@ -482,7 +488,9 @@ public class Client extends JFrame implements ActionListener,
         } else if (e.getActionCommand().equals(ButtonTabComponent.CLOSE_TAB)) {
             if (e.getSource() instanceof ButtonTabComponent.TabButton tabbutton) {
                 int i = tabbutton.getComponentIndex();
-                String name = tabbedChatPane.getTitleAt(i);
+                // The title can differ from the name
+                String name = (tabbedChatPane.getComponentAt(i) instanceof ChatPane pane
+                        ? pane.getPaneTitle() : tabbedChatPane.getTitleAt(i));
                 if (name.startsWith("#")) {
                     if (connected) {
                         connection.partChannel(name);
@@ -517,8 +525,7 @@ public class Client extends JFrame implements ActionListener,
     }
     
     /**
-     * Connects the client to the server
-     * @return 
+     * Asks the user for the connection details and connects to the server
      */
     private synchronized void connectToServer() {
         if (connected)
@@ -658,6 +665,7 @@ public class Client extends JFrame implements ActionListener,
         contactListModel.clear();
         channelListModel.clear();
         showDisconnectMessage();
+        updateEncryptionStatus();
         notificationTimer.stop();
         timerListener.reset();
     }
@@ -702,6 +710,7 @@ public class Client extends JFrame implements ActionListener,
                     disconnect.setEnabled(true);
                     setTitle(messages.getString("Client.title.PortOChatConnectedAs") + myUserName);
                     rejoinOpenChannels();
+                    updateEncryptionStatus();
                     if (notificationTimer.isRunning()) {
                         notificationTimer.restart();
                     } else {
@@ -769,8 +778,9 @@ public class Client extends JFrame implements ActionListener,
     
     /**
      * Sets the tab color to the specified color
-     * @param index Index of the tab in the tabbed pane
-     * @param color 
+     *
+     * @param tabIndex Index of the tab in the tabbed pane
+     * @param color Color for the text of the tab
      */
     private void setTabColor(final int tabIndex, final Color color) {
         if (SwingUtilities.isEventDispatchThread()) {
@@ -801,8 +811,10 @@ public class Client extends JFrame implements ActionListener,
     /**
      * Creates a ChatPane.  Note that it should only be called from the
      * EDT or will throw an error
-     * @param userName
-     * @return 
+     *
+     * @param userName Name of the user to chat with
+     *
+     * @return The new pane, which is already added as a tab
      */
     private ChatPane createChatPane(final String userName) {
 
@@ -810,7 +822,7 @@ public class Client extends JFrame implements ActionListener,
         ChatPane pane = ChatPane.createChatPane(this, 
                         userName, myUserName, false);
         chatPaneMap.put(userName, pane);
-        tabbedChatPane.add(pane.getPaneTitle(), pane);
+        tabbedChatPane.add(GuiUtil.plainTitle(pane.getPaneTitle()), pane);
         tabbedChatPane.setTabComponentAt(
                 tabbedChatPane.indexOfComponent(pane), 
                 new ButtonTabComponent(tabbedChatPane, this));
@@ -947,6 +959,107 @@ public class Client extends JFrame implements ActionListener,
         }
     }
 
+    /**
+     * Tells the user that a message could not be sent
+     *
+     * @param pane The pane the message was written in, null if it is closed
+     */
+    private void showNotSent(ChatPane pane) {
+        if (pane != null) {
+            pane.showInfoMessage(messages.getString("Client.msg.MessageNotSent"), "disconnect");
+        }
+    }
+
+    @Override
+    public void userNotTrusted(String username) {
+        SwingUtilities.invokeLater(() -> {
+            String message = username + messages.getString("Client.msg.UserKeyChanged");
+            statusPane.showMessage(message, null);
+            ChatPane pane = chatPaneMap.get(username);
+            if (pane != null) {
+                pane.showInfoMessage(message, "disconnect");
+            }
+            for (ChatPane channelPane : channelPaneMap.values()) {
+                if (channelPane.getUsernames().contains(username)) {
+                    channelPane.showInfoMessage(message, "disconnect");
+                }
+            }
+        });
+    }
+
+    @Override
+    public void encryptionStatusChanged() {
+        SwingUtilities.invokeLater(this::updateEncryptionStatus);
+    }
+
+    /**
+     * Updates the encryption status in all open panes. Call this on the EDT.
+     */
+    private void updateEncryptionStatus() {
+        chatPaneMap.values().forEach(ChatPane::updateEncryptionStatus);
+        channelPaneMap.values().forEach(ChatPane::updateEncryptionStatus);
+    }
+
+    /**
+     * Gets how well a conversation is protected at the moment
+     *
+     * @param recipient User or channel name
+     * @param isChannel True if the recipient is a channel
+     *
+     * @return The status, null if not connected
+     */
+    EncryptedChat.Status getEncryptionStatus(String recipient, boolean isChannel) {
+        EncryptedChat.Status status = null;
+        if (connected && connection != null) {
+            User user = (isChannel ? null : serverData.getUserByName(recipient));
+            if (isChannel || user != null) {
+                status = connection.getEncryptionStatus(isChannel ? recipient : user.getId(), isChannel);
+            } else {
+                status = EncryptedChat.Status.NOT_STARTED;
+            }
+        }
+        return status;
+    }
+
+    /**
+     * Shows the keys of this user and the given ones
+     *
+     * @param usernames The names of the other users
+     */
+    void showEncryptionKeys(Collection<String> usernames) {
+        Set<String> names = new LinkedHashSet<>();
+        names.add(myUserName);
+        names.addAll(usernames);
+        new EncryptionKeysDialog(this, myUserName,
+                () -> (connection != null ? connection.getKeys(names) : List.of()),
+                key -> connection != null && connection.acceptKey(key.username(), key.changedKey()))
+                .setVisible(true);
+    }
+
+    @Override
+    public void encryptionUnavailable() {
+        SwingUtilities.invokeLater(() -> {
+            String message = messages.getString("Client.msg.EncryptionUnavailable");
+            statusPane.showMessage(message, null);
+            JOptionPane.showMessageDialog(this, message, getTitle(), JOptionPane.ERROR_MESSAGE);
+        });
+    }
+
+    @Override
+    public void incompatibleServer(ServerConnection incompatibleConnection) {
+        SwingUtilities.invokeLater(() -> {
+            // Ignore a connection that was already replaced or closed by the user
+            if (connection == incompatibleConnection) {
+                disconnectFromServer();
+                String message = messages.getString("Client.msg.IncompatibleVersion");
+                statusPane.showMessage(message, null);
+                JOptionPane.showMessageDialog(this, message,
+                        messages.getString("Client.title.PortOChatDisconnected"),
+                        JOptionPane.ERROR_MESSAGE);
+            }
+        });
+    }
+
     @Override
     public void serverConnectionLost(ServerConnection lostConnection) {
         SwingUtilities.invokeLater(() -> {
@@ -962,17 +1075,23 @@ public class Client extends JFrame implements ActionListener,
         boolean sent = true;
         if (connection != null) {
             if (isChannel) {
-                connection.sendMessage(recipient, isChannel, action, message);
+                if (!connection.sendMessage(recipient, isChannel, action, message)) {
+                    showNotSent(channelPaneMap.get(recipient));
+                }
             } else {
                 User user = serverData.getUserByName(recipient);
                 if (user != null) {
-                    connection.sendMessage(user.getId(), isChannel, action, message);
+                    if (!connection.sendMessage(user.getId(), isChannel, action, message)) {
+                        showNotSent(chatPaneMap.get(recipient));
+                    }
                 } else {
-                    JOptionPane.showMessageDialog(this,
-                            recipient + messages.getString("Client.msg.NotFoundInUserList"),
+                    JLabel notFound = GuiUtil.disableHtml(new JLabel());
+                    notFound.setText(recipient + messages.getString("Client.msg.NotFoundInUserList"));
+                    JOptionPane.showMessageDialog(this, notFound,
                             messages.getString("Client.title.NoSuchUser"), JOptionPane.ERROR_MESSAGE);
                 }
             }
+            updateEncryptionStatus();
         } else {
             sent = false;
         }

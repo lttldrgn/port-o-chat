@@ -16,6 +16,7 @@
  */
 package com.lttldrgn.portochat.client;
 
+import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Desktop;
 import java.awt.Dimension;
@@ -34,11 +35,14 @@ import java.io.IOException;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import javax.swing.DefaultListModel;
+import javax.swing.JButton;
 import javax.swing.JFrame;
+import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JMenuItem;
 import javax.swing.JOptionPane;
@@ -55,6 +59,7 @@ import javax.swing.text.BadLocationException;
 import javax.swing.text.Element;
 import javax.swing.text.html.HTMLDocument;
 import javax.swing.text.html.HTMLEditorKit;
+import com.lttldrgn.portochat.client.mls.EncryptedChat;
 import com.lttldrgn.portochat.common.Settings;
 import com.lttldrgn.portochat.common.User;
 import com.lttldrgn.portochat.common.Util;
@@ -68,6 +73,7 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
 
     private static final Logger logger =
             Logger.getLogger(ChatPane.class.getName());
+    private static final Color BLOCKED_COLOR = new Color(180, 0, 0);
     private final ResourceBundle messages = ResourceBundle.getBundle("portochat/resource/MessagesBundle", java.util.Locale.getDefault());
     private DefaultListModel<String> participantListModel = null;
     private JList<String> participantList = null;
@@ -81,14 +87,18 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
     private Element chatTextElement = null; // element that chat text is inserted
     private HTMLDocument htdoc = null;
     private final Client rootWindow;
+    private final JLabel encryptionLabel = new JLabel();
+    private final JButton verifyKeys = new JButton(messages.getString("ChatPane.button.VerifyKeys"));
 
     /**
      * Creates a Chat Pane
-     * @param client Provider of the server connection
+     *
+     * @param rootWindow Provider of the server connection, null if the pane is
+     * only an example
      * @param recipient Recipient of messages coming from this chat pane, either
      * a user name or channel name
-     * @param myName 
-     * @param channel True if this chat pane is a channel
+     * @param myName Name of this user
+     * @param isChannel True if this chat pane is a channel
      */
     private ChatPane(Client rootWindow, String recipient,
             String myName, boolean isChannel) {
@@ -118,6 +128,7 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
         if (isChannel) {
             participantListModel = new DefaultListModel<>();
             participantList = new JList<>(participantListModel);
+            participantList.setCellRenderer(GuiUtil.createPlainRenderer());
 
             participantList.addMouseListener(new MouseAdapter() {
                 @Override
@@ -148,6 +159,18 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
         JScrollPane textEntryScroll = new JScrollPane(textEntry);
         textEntryScroll.setPreferredSize(new Dimension(500, 50));
         add(textEntryScroll, c);
+
+        // there is no window when this is only an example
+        if (rootWindow != null) {
+            JPanel encryptionPanel = new JPanel(new BorderLayout(5, 0));
+            encryptionPanel.add(encryptionLabel, BorderLayout.CENTER);
+            encryptionPanel.add(verifyKeys, BorderLayout.LINE_END);
+            verifyKeys.addActionListener(e -> rootWindow.showEncryptionKeys(getUsernames()));
+            c.gridy = 2;
+            c.weighty = 0;
+            add(encryptionPanel, c);
+            updateEncryptionStatus();
+        }
         
         textEntry.addKeyListener(new KeyAdapter() {
 
@@ -157,7 +180,7 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
 
                     String text = textEntry.getText();
                     if (!text.isEmpty()) {
-                        processInputMessage(stripHtml(text));
+                        processInputMessage(text);
                         textEntry.setText("");
                     }
                     e.consume();
@@ -257,60 +280,60 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
     }
     
     /**
-     * Converts any text starting with 'http://' or 'www' to HTML anchor links
-     * @param text
-     * @return Text with any links converted to HTML anchor tags
+     * Escapes the text for HTML, and converts anything in it starting with
+     * 'http://' or 'www' to HTML anchor links
+     *
+     * @param text The text of a message
+     *
+     * @return HTML with any links converted to HTML anchor tags
      */
-    private String convertLinks(String text) {
-        String returnText = text;
-        String temp = text.toLowerCase();
-        if (temp.contains("http://")
-                || temp.contains("https://")
-                || text.contains("www")) {
-
-            int currentIndex = getNextLinkIndex(text, 0);
-
-            StringBuilder sb = new StringBuilder(text);
-            while (currentIndex != -1 && currentIndex < temp.length()) {
-                int endLink = temp.indexOf(" ", currentIndex);
-                if (endLink == -1) {
-                    endLink = temp.length();
-                }
-                String link = temp.substring(currentIndex, endLink);
-                try {
-                    // check validity of link
-                    new URI(link);
-                } catch (URISyntaxException ex) {
-                    // bad link so do not modify anything
-                    currentIndex = endLink;
-                    continue;
-                }
-                sb.insert(currentIndex, "<a href=\"");
-                endLink += 9;
-                sb.insert(endLink, "\">");
-                endLink += 2;
-                sb.insert(endLink, link);
-                endLink += link.length();
-                sb.insert(endLink, "</a>");
-                endLink += 4;
-                
-                // move currentIndex over and find next link
-                currentIndex = endLink;
-                temp = sb.toString();
-                currentIndex = getNextLinkIndex(temp, currentIndex);
+    static String convertLinks(String text) {
+        StringBuilder html = new StringBuilder();
+        int currentIndex = 0;
+        int linkIndex = getNextLinkIndex(text, 0);
+        while (linkIndex != -1) {
+            html.append(GuiUtil.escapeHtml(text.substring(currentIndex, linkIndex)));
+            int endLink = text.indexOf(' ', linkIndex);
+            if (endLink == -1) {
+                endLink = text.length();
             }
-            returnText = sb.toString();
+            String link = GuiUtil.escapeHtml(text.substring(linkIndex, endLink));
+            if (isValidLink(text.substring(linkIndex, endLink))) {
+                link = "<a href=\"" + link + "\">" + link + "</a>";
+            }
+            html.append(link);
+            currentIndex = endLink;
+            linkIndex = getNextLinkIndex(text, currentIndex);
         }
-        return returnText;
+        return html.append(GuiUtil.escapeHtml(text.substring(currentIndex))).toString();
+    }
+
+    /**
+     * Checks whether a link can be opened
+     *
+     * @param link The link as it was typed
+     *
+     * @return true if the link is a valid URI
+     */
+    private static boolean isValidLink(String link) {
+        boolean valid = true;
+        try {
+            new URI(link);
+        } catch (URISyntaxException ex) {
+            valid = false;
+        }
+        return valid;
     }
     
     /**
      * Find the index of the next link with the given starting index
-     * @param text
-     * @param start
+     *
+     * @param text The text to search
+     * @param start The index to start searching from
+     *
      * @return Index of next link or -1 if none
      */
-    private int getNextLinkIndex(String text, int start) {
+    private static int getNextLinkIndex(String text, int start) {
         String temp = text.toLowerCase();
         int nextLinkStart = -1;
         int httpIndex = temp.indexOf("http://", start);
@@ -339,12 +362,7 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
         return nextLinkStart;
     }
 
-    private String stripHtml(String originalText) {
-        return originalText.replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-    }
-    
     private void sendMessage(boolean action, String messageText) {
-        messageText = stripHtml(messageText);
         if (serverConnectionProvider != null) {
             if (!serverConnectionProvider.sendMessage(recipient, isChannel, action, messageText)) {
                 showInfoMessage(messages.getString("ChatPane.msg.NotConnected"), "disconnect");
@@ -409,8 +427,9 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
      * Handles joining and parting of users in the channel.  If joined
      * is true then the user is added to the channel participant list, otherwise
      * the user is removed from the list.
-     * @param user
-     * @param joined 
+     *
+     * @param user The user that joined or left
+     * @param joined True if the user joined, false if the user left
      */
     public void userJoinedEvent(final User user, final boolean joined) {
         SwingUtilities.invokeLater(new Runnable() {
@@ -422,7 +441,7 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
                         participantListModel.addElement(user.getName());
 
                         String message = "<span class=\"joinpart\">" + 
-                                Util.getTimestamp() + " " + user +
+                                Util.getTimestamp() + " " + GuiUtil.escapeHtml(user.toString()) +
                                 messages.getString("ChatPane.msg.HasJoinedTheChannel") +
                                 "</span><br>";
                         appendToChatText(message);
@@ -431,7 +450,7 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
                     participantListModel.removeElement(user.getName());
 
                     String message = "<span class=\"joinpart\">" + 
-                            Util.getTimestamp() + " " + user +
+                            Util.getTimestamp() + " " + GuiUtil.escapeHtml(user.toString()) +
                             messages.getString("ChatPane.msg.HasLeftTheChannel") +
                             "</span><br>";
                     appendToChatText(message);
@@ -443,7 +462,8 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
     /**
      * Handles users who are disconnecting from the server while in the channel.
      * This will remove the user from the list.
-     * @param user
+     *
+     * @param user The user that disconnected
      */
     public void userDisconnectedEvent(final User user) {
         SwingUtilities.invokeLater(new Runnable() {
@@ -454,7 +474,7 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
                     participantListModel.removeElement(user.getName());
 
                     String message = "<span class=\"disconnect\">" + 
-                            Util.getTimestamp() + " " + user +
+                            Util.getTimestamp() + " " + GuiUtil.escapeHtml(user.toString()) +
                             messages.getString("ChatPane.msg.HasDisconnectedFromTheServer") +
                             "</span><br>";
                     appendToChatText(message);
@@ -464,12 +484,12 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
     }
 
     /**
-     * Updates the pane with the received message.  This update is thrown on 
+     * Updates the pane with the received message.  This update is thrown on
      * the EDT.
-     * 
-     * @param user
-     * @param action
-     * @param message 
+     *
+     * @param user Name of the user that sent the message
+     * @param action True if the message is an action
+     * @param message The message as plain text
      */
     public void receiveMessage(final String user, final boolean action,
             final String message) {
@@ -480,13 +500,13 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
             public void run() {
                 if (action) {
                     String text = "<span class=\"boldaction\">" + 
-                            Util.getTimestamp() + " " + user + ": </span>" + 
-                            "<span class=\"action\">" + message + 
+                            Util.getTimestamp() + " " + GuiUtil.escapeHtml(user) + ": </span>" + 
+                            "<span class=\"action\">" + GuiUtil.escapeHtml(message) + 
                             "</span><br>";
 
                     appendToChatText(text);
                 } else {
-                    String text = "<b>" + Util.getTimestamp() + " " + user + 
+                    String text = "<b>" + Util.getTimestamp() + " " + GuiUtil.escapeHtml(user) + 
                             ": </b>" + convertLinks(message) + "<br>";
                     appendToChatText(text);
                 }
@@ -508,22 +528,51 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
                 if (style == null) {
                     // no style applied
                     String text = "<span class=\"bold\">" + 
-                            Util.getTimestamp() + ": </span>" + message + "<br>";
+                            Util.getTimestamp() + ": </span>" + GuiUtil.escapeHtml(message) + "<br>";
                     appendToChatText(text);
                 } else if (style.equals("disconnect")) {
                     String text =  "<span class=\"disconnect\">" + 
-                            Util.getTimestamp() + ": " + message + "</span>" + "<br>";
+                            Util.getTimestamp() + ": " + GuiUtil.escapeHtml(message) + "</span>" + "<br>";
                     appendToChatText(text);
                 } else {
                     // show something even if we don't recognize the style
                     String text = "<span class=\"bold\">" + 
-                            Util.getTimestamp() + ": </span>" + message + "<br>";
+                            Util.getTimestamp() + ": </span>" + GuiUtil.escapeHtml(message) + "<br>";
                     appendToChatText(text);
                 }
             }
         });
     }
     
+    /**
+     * Gets the users whose keys matter for this pane
+     *
+     * @return The names of the other user, or of everybody in the channel
+     */
+    List<String> getUsernames() {
+        return (isChannel ? Collections.list(participantListModel.elements()) : List.of(recipient));
+    }
+
+    /**
+     * Shows whether messages in this pane are encrypted. Call this on the EDT.
+     */
+    void updateEncryptionStatus() {
+        EncryptedChat.Status status = rootWindow.getEncryptionStatus(recipient, isChannel);
+        String key = "ChatPane.msg.NotConnected";
+        if (status != null) {
+            key = switch (status) {
+                case NOT_STARTED -> "ChatPane.msg.EncryptionNotStarted";
+                case WAITING -> "ChatPane.msg.EncryptionWaiting";
+                case ENCRYPTED -> "ChatPane.msg.Encrypted";
+                case BLOCKED -> "ChatPane.msg.EncryptionBlocked";
+            };
+        }
+        encryptionLabel.setText(messages.getString(key));
+        // null is the default color
+        encryptionLabel.setForeground(status == EncryptedChat.Status.BLOCKED ? BLOCKED_COLOR : null);
+        verifyKeys.setEnabled(status != null);
+    }
+
     /**
      * Updates the list of users in this channel
      * @param list List of users in the channel
@@ -581,7 +630,7 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
                 insertText = "<span class=\"boldaction\">"
                         + Util.getTimestamp() + " " + myUserName
                         + ": </span>" + "<span class=\"action\">"
-                        + message + "</span><br>";
+                        + GuiUtil.escapeHtml(message) + "</span><br>";
             } else {
                 insertText = "<b>" + Util.getTimestamp() + " "
                         + myUserName + ": </b>" + convertLinks(message)
@@ -619,7 +668,7 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
             sb.append("<span class=\"unknowncommand\">");
             sb.append(Util.getTimestamp());
             sb.append(messages.getString("ChatPane.msg.UnknownCommand"));
-            sb.append(command.split(" ")[0]);
+            sb.append(GuiUtil.escapeHtml(command.split(" ")[0]));
             sb.append("</span>");
             sb.append("<br>");
 

@@ -90,6 +90,8 @@ public class ButtonTabComponent extends JPanel {
             }
         };
         
+        // titles are names from other users
+        GuiUtil.disableHtml(label);
         add(label);
         //add more space between the label and the button
         label.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 5));

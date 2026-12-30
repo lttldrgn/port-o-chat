@@ -22,5 +22,10 @@ package com.lttldrgn.portochat.common;
  */
 public class Settings {
      public static final int DEFAULT_SERVER_PORT = 3456;
+     /**
+      * Version of the network protocol. Increase it with every change that
+      * older clients or servers can't handle.
+      */
+     public static final int PROTOCOL_VERSION = 2;
      public static final String COMMAND_PREFIX = "/";
 }

@@ -8,6 +8,9 @@ package com.lttldrgn.portochat.client;
 import java.awt.Point;
 import java.util.prefs.Preferences;
 import java.util.ResourceBundle;
+import javax.swing.DefaultListCellRenderer;
+import javax.swing.JComponent;
+import javax.swing.ListCellRenderer;
 
 /**
  *
@@ -16,6 +19,53 @@ import java.util.ResourceBundle;
 public class GuiUtil {
     private GuiUtil() {
         // Utility class, not meant to be instantiated
+    }
+
+    /**
+     * Makes text from users safe to insert into HTML. Otherwise a message could
+     * for example load an image, which tells its sender this user's address.
+     *
+     * @param text Plain text from any source
+     *
+     * @return HTML that shows the text as it is
+     */
+    static String escapeHtml(String text) {
+        return text.replace("&", "&amp;").replace("<", "&lt;")
+                .replace(">", "&gt;").replace("\"", "&quot;");
+    }
+
+    /**
+     * Makes a Swing component show text that starts with a html tag as it is
+     *
+     * @param <T> The type of the component
+     * @param component The component to change
+     *
+     * @return The same component
+     */
+    static <T extends JComponent> T disableHtml(T component) {
+        component.putClientProperty("html.disable", Boolean.TRUE);
+        return component;
+    }
+
+    /**
+     * Makes a tab title that Swing doesn't treat as HTML. Java 21 ignores the
+     * setting of {@link #disableHtml} for these.
+     *
+     * @param name The name of a user or channel
+     *
+     * @return The name, with a space in front if needed
+     */
+    static String plainTitle(String name) {
+        return (name.startsWith("<") ? " " + name : name);
+    }
+
+    /**
+     * Creates a list renderer that doesn't interpret names as HTML
+     *
+     * @return A renderer for a list of names
+     */
+    static ListCellRenderer<Object> createPlainRenderer() {
+        return disableHtml(new DefaultListCellRenderer());
     }
 
     private static final int X_DEFAULT = 0;

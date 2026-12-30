@@ -82,7 +82,7 @@ public class ProtocolHandler {
      * @param data the byte array
      * @param length the length of readable portions of the byte array
      * 
-     * @return a List&ltDefaultData&gt of all the processed DefaultData objects
+     * @return a list of all the processed DefaultData objects
      */
     public List<DefaultData> processData(byte[] data, int length) {
         ArrayList<DefaultData> defaultDataList = new ArrayList<>();
