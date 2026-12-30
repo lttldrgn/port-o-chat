@@ -15,7 +15,9 @@ message StringList {
 message UserData {
     string id = 1;
     string name = 2;
-    string host = 3;
+    // Was the user's host, which other clients must not see
+    reserved 3;
+    reserved "host";
 }
 message PortoChatMessage {
     string originatorId = 1;

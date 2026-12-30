@@ -173,9 +173,6 @@ public class ProtoUtil {
         if (user.getName() != null) {
             userData.setName(user.getName());
         }
-        if (user.getHost() != null) {
-            userData.setHost(user.getHost());
-        }
         return userData.build();
     }
 
@@ -183,7 +180,6 @@ public class ProtoUtil {
         User user = new User();
         user.setId(userData.getId());
         user.setName(userData.getName());
-        user.setHost(userData.getHost());
         return user;
     }
 

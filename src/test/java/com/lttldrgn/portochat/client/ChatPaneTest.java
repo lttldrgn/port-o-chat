@@ -59,7 +59,6 @@ class ChatPaneTest {
         SwingUtilities.invokeAndWait(() -> pane[0] = ChatPane.createChatPane(null, "#c", "me", true));
         User user = new User();
         user.setName("<html>" + IMAGE + "joiner");
-        user.setHost("<b>host</b>");
 
         pane[0].userJoinedEvent(user, true);
         pane[0].receiveMessage(IMAGE + "sender", false, IMAGE + "text &lt; x");
@@ -77,7 +76,7 @@ class ChatPaneTest {
             } catch (javax.swing.text.BadLocationException ex) {
                 throw new AssertionError(ex);
             }
-            for (String expected : List.of("joiner (<b>host</b>)", IMAGE + "sender: ",
+            for (String expected : List.of(IMAGE + "joiner has joined", IMAGE + "sender: ",
                     IMAGE + "text &lt; x", IMAGE + "actor: ", IMAGE + "acts",
                     IMAGE + "info", IMAGE + "warning")) {
                 assertTrue(text.contains(expected), expected + " not in " + text);

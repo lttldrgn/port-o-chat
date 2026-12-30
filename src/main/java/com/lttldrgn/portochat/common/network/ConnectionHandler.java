@@ -420,7 +420,6 @@ public class ConnectionHandler {
                     // Hasn't set a username yet
                     theUser = new User();
                     theUser.setName("unknown");
-                    theUser.setHost(incomingSocket.getInetAddress().getHostName());
                 }
             }
             ProtoMessage userConnectStatus = new ProtoMessage(ProtoUtil.createUserConnectionStatus(theUser, false));

@@ -138,10 +138,11 @@ public class UserDatabase {
         if (userMap.containsKey(user)) {
             Socket userSocket = getSocketForUser(user);
             userMap.remove(user);
-            socketMap.remove(userSocket);
+            // The stored user has the host, which the given one may not
+            User storedUser = socketMap.remove(userSocket);
             socketEncryptionMap.remove(userSocket);
             logger.log(Level.INFO, "{0} has been removed",
-                    new Object[] { user });
+                    new Object[] { storedUser });
             success = true;
         } else {
             // Connection that never registered a user name
@@ -150,7 +151,7 @@ public class UserDatabase {
                     socketMap.remove(entry.getKey());
                     socketEncryptionMap.remove(entry.getKey());
                     logger.log(Level.INFO, "Unregistered connection {0} has been removed",
-                            new Object[] { user });
+                            new Object[] { entry.getValue() });
                     break;
                 }
             }
@@ -231,16 +232,6 @@ public class UserDatabase {
      */
     public User getUserOfSocket(Socket socket) {
         return socketMap.get(socket);
-    }
-
-    /**
-     * Returns the address of the user
-     * 
-     * @param user
-     * @return The address of the user
-     */
-    public String getAddressOfUserName(User user) {
-        return userMap.get(user).getInetAddress().getHostName();
     }
 
     /**
