@@ -25,6 +25,7 @@ import java.awt.Component;
 import java.awt.Container;
 import java.util.List;
 import javax.swing.JLabel;
+import javax.swing.JOptionPane;
 import javax.swing.JTextPane;
 import javax.swing.SwingUtilities;
 import javax.swing.plaf.basic.BasicHTML;
@@ -85,6 +86,37 @@ class ChatPaneTest {
     }
 
     @Test
+    void ownNameIsShownAsItIs() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            // The server decides what this user's name is
+            ChatPane pane = ChatPane.createChatPane(null, "#c", IMAGE + "me", true);
+            pane.processInputMessage("text");
+            pane.processInputMessage("/me acts");
+
+            HTMLDocument document = (HTMLDocument) find(pane).getDocument();
+            assertFalse(document.getIterator(HTML.Tag.IMG).isValid());
+            String text = "";
+            try {
+                text = document.getText(0, document.getLength());
+            } catch (javax.swing.text.BadLocationException ex) {
+                throw new AssertionError(ex);
+            }
+            assertTrue(text.contains(IMAGE + "me: text"), text);
+            assertTrue(text.contains(IMAGE + "me: acts"), text);
+        });
+    }
+
+    @Test
+    void namesInDialogsAreNotHtml() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            String name = "\"x\n<html><b>name</b>";
+            assertTrue(hasHtmlLabel(new JOptionPane(name)), "JOptionPane no longer splits strings");
+            assertFalse(hasHtmlLabel(new JOptionPane(GuiUtil.createPlainLabel(name))));
+            assertFalse(hasHtmlLabel(new JOptionPane(GuiUtil.createPlainLabel("<html><b>name</b>"))));
+        });
+    }
+
+    @Test
     void namesInListsAreNotHtml() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             JLabel cell = (JLabel) GuiUtil.createPlainRenderer().getListCellRendererComponent(
@@ -98,6 +130,15 @@ class ChatPaneTest {
     void namesInTabsAreNotHtml() {
         assertFalse(BasicHTML.isHTMLString(GuiUtil.plainTitle("<html><b>name</b>")));
         assertEquals("#channel", GuiUtil.plainTitle("#channel"));
+    }
+
+    private static boolean hasHtmlLabel(Container container) {
+        boolean found = false;
+        for (Component child : container.getComponents()) {
+            found |= child instanceof JLabel label && label.getClientProperty(BasicHTML.propertyKey) != null;
+            found |= child instanceof Container inner && hasHtmlLabel(inner);
+        }
+        return found;
     }
 
     private static JTextPane find(Container container) {

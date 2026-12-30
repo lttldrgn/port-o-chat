@@ -10,6 +10,7 @@ import java.util.prefs.Preferences;
 import java.util.ResourceBundle;
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.JComponent;
+import javax.swing.JLabel;
 import javax.swing.ListCellRenderer;
 
 /**
@@ -45,6 +46,22 @@ public class GuiUtil {
     static <T extends JComponent> T disableHtml(T component) {
         component.putClientProperty("html.disable", Boolean.TRUE);
         return component;
+    }
+
+    /**
+     * Creates a label that doesn't interpret its text as HTML. Use it for
+     * messages with names in a JOptionPane, which would otherwise show each line
+     * of a string in a label of its own that could be HTML.
+     *
+     * @param text The text to show
+     *
+     * @return A label with the text as it is
+     */
+    static JLabel createPlainLabel(String text) {
+        // The text has to be set after HTML is disabled
+        JLabel label = disableHtml(new JLabel());
+        label.setText(text);
+        return label;
     }
 
     /**
