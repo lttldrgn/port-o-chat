@@ -61,6 +61,7 @@ import com.lttldrgn.portochat.proto.Portochat.ErrorMessage;
 import com.lttldrgn.portochat.proto.Portochat.GroupWelcome;
 import com.lttldrgn.portochat.proto.Portochat.MembershipRequest;
 import com.lttldrgn.portochat.proto.Portochat.PortoChatMessage;
+import com.lttldrgn.portochat.proto.Portochat.UserData;
 
 /**
  * Runs a real server and talks to it over sockets with minimal test clients.
@@ -156,12 +157,33 @@ class ServerIntegrationTest {
         User fakeBob = new User();
         fakeBob.setId(bob.id);
         fakeBob.setName(bob.name);
-        fakeBob.setHost("127.0.0.1");
         alice.send(ProtoUtil.createUserConnectionStatus(fakeBob, false));
         alice.sync();
         alice.sendTo(bob, "still there?");
 
         assertEquals("still there?", bob.nextChatText());
+    }
+
+    @Test
+    void clientsOnlyGetIdAndNameOfOtherUsers() throws Exception {
+        TestClient alice = registeredClient("alice");
+        TestClient bob = registeredClient("bob");
+        String channel = uniqueName("#chan");
+        bob.join(channel);
+
+        assertOnlyIdAndName(bob, alice.waitFor(m -> isConnectionStatus(m, bob, true))
+                .getNotification().getUserConnectionStatus().getUser());
+
+        alice.send(ProtoUtil.createUserListRequest());
+        assertOnlyIdAndName(bob, findUser(bob, alice.waitFor(PortoChatMessage::hasUserList)));
+
+        alice.send(ProtoUtil.createChannelUserListRequest(channel));
+        assertOnlyIdAndName(bob, findUser(bob, alice.waitFor(m -> m.hasUserList()
+                && m.getUserList().getChannel().equals(channel))));
+
+        bob.close();
+        assertOnlyIdAndName(bob, alice.waitFor(m -> isConnectionStatus(m, bob, false))
+                .getNotification().getUserConnectionStatus().getUser());
     }
 
     @Test
@@ -583,6 +605,31 @@ class ServerIntegrationTest {
             return;
         }
         client.send(message);
+    }
+
+    private static boolean isConnectionStatus(PortoChatMessage message, TestClient client,
+            boolean connected) {
+        return message.hasNotification()
+                && message.getNotification().hasUserConnectionStatus()
+                && message.getNotification().getUserConnectionStatus().getConnected() == connected
+                && message.getNotification().getUserConnectionStatus().getUser().getId()
+                        .equals(client.id);
+    }
+
+    private static UserData findUser(TestClient client, PortoChatMessage userList) {
+        return userList.getUserList().getUsersList().stream()
+                .filter(user -> user.getId().equals(client.id)).findFirst().orElseThrow();
+    }
+
+    /**
+     * Checks that nothing else, such as the user's address, was sent. Fields
+     * that aren't in the protocol would make the messages differ too.
+     *
+     * @param client The client the data is about
+     * @param userData The data another client received
+     */
+    private static void assertOnlyIdAndName(TestClient client, UserData userData) {
+        assertEquals(UserData.newBuilder().setId(client.id).setName(client.name).build(), userData);
     }
 
     private static String uniqueName(String prefix) {

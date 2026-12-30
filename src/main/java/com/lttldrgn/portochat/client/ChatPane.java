@@ -192,7 +192,6 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
             ArrayList<User> me = new ArrayList<>();
             User user = new User();
             user.setName(myUserName);
-            user.setHost("localhost");
             me.add(user);
             addParticipants(me);
         }

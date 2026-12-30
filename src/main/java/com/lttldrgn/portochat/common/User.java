@@ -60,7 +60,9 @@ public class User {
     }
 
     /**
-     * @return Returns the user's host
+     * Gets the user's host, which the server never sends to clients
+     *
+     * @return The user's host, or null if it isn't known
      */
     public String getHost() {
         return host;
@@ -173,6 +175,6 @@ public class User {
 
     @Override
     public String toString() {
-        return name + " (" + host + ")";
+        return host != null ? name + " (" + host + ")" : name;
     }
 }
