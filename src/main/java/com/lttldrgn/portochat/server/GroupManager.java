@@ -35,6 +35,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BiConsumer;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -45,9 +46,11 @@ import java.util.logging.Logger;
  * member to do it, one change at a time. It only passes on the encrypted data
  * and can't read any of it.
  *
- * Every client's thread and the timer call in here. All access is synchronized
- * on this instance, including queueing the outgoing messages, so that every
- * member gets commits and chat messages in the same order.
+ * Every client's thread and the timer call in here. All access is guarded by one
+ * lock, including queueing the outgoing messages, so that every member gets
+ * commits and chat messages in the same order. Don't use synchronized for this:
+ * before Java 24, a virtual thread that blocks inside it (on logging, for
+ * example) keeps its carrier thread, which can deadlock the whole server.
  */
 public class GroupManager {
 
@@ -76,6 +79,8 @@ public class GroupManager {
 
     private static final Logger logger = Logger.getLogger(GroupManager.class.getName());
 
+    /** Guards everything in this class */
+    private final ReentrantLock lock = new ReentrantLock();
     private final BiConsumer<User, PortoChatMessage> sender;
     private final Scheduler scheduler;
     private final Map<String, EncryptedGroup> channelGroups = new HashMap<>();
@@ -248,24 +253,29 @@ public class GroupManager {
      * @param user The user that uploaded them
      * @param uploaded The key packages
      */
-    public synchronized void addKeyPackages(User user, List<ByteString> uploaded) {
-        if (user.getName() == null) {
-            logger.log(Level.WARNING, "Ignoring key packages from unregistered user {0}", user);
-            return;
-        }
-        KeyPackages stored = keyPackages.computeIfAbsent(user, k -> new KeyPackages());
-        stored.requested = false;
-        for (ByteString keyPackage : uploaded) {
-            if (stored.unused.size() < MAX_KEY_PACKAGES && !keyPackage.isEmpty()
-                    && keyPackage.size() <= MAX_KEY_PACKAGE_LENGTH) {
-                stored.unused.add(keyPackage);
-            } else {
-                logger.log(Level.WARNING, "Ignoring key package from {0}", user);
+    public void addKeyPackages(User user, List<ByteString> uploaded) {
+        lock.lock();
+        try {
+            if (user.getName() == null) {
+                logger.log(Level.WARNING, "Ignoring key packages from unregistered user {0}", user);
+                return;
             }
-        }
-        for (EncryptedGroup group : groupsOf(user)) {
-            group.blocked.remove(user);
-            update(group);
+            KeyPackages stored = keyPackages.computeIfAbsent(user, k -> new KeyPackages());
+            stored.requested = false;
+            for (ByteString keyPackage : uploaded) {
+                if (stored.unused.size() < MAX_KEY_PACKAGES && !keyPackage.isEmpty()
+                        && keyPackage.size() <= MAX_KEY_PACKAGE_LENGTH) {
+                    stored.unused.add(keyPackage);
+                } else {
+                    logger.log(Level.WARNING, "Ignoring key package from {0}", user);
+                }
+            }
+            for (EncryptedGroup group : groupsOf(user)) {
+                group.blocked.remove(user);
+                update(group);
+            }
+        } finally {
+            lock.unlock();
         }
     }
 
@@ -275,10 +285,15 @@ public class GroupManager {
      * @param channel Name of the channel
      * @param user The user that joined
      */
-    public synchronized void channelJoined(String channel, User user) {
-        EncryptedGroup group = channelGroups.computeIfAbsent(channel, EncryptedGroup::new);
-        group.users.add(user);
-        update(group);
+    public void channelJoined(String channel, User user) {
+        lock.lock();
+        try {
+            EncryptedGroup group = channelGroups.computeIfAbsent(channel, EncryptedGroup::new);
+            group.users.add(user);
+            update(group);
+        } finally {
+            lock.unlock();
+        }
     }
 
     /**
@@ -287,10 +302,15 @@ public class GroupManager {
      * @param channel Name of the channel
      * @param user The user that left
      */
-    public synchronized void channelParted(String channel, User user) {
-        EncryptedGroup group = channelGroups.get(channel);
-        if (group != null) {
-            removeUser(group, user);
+    public void channelParted(String channel, User user) {
+        lock.lock();
+        try {
+            EncryptedGroup group = channelGroups.get(channel);
+            if (group != null) {
+                removeUser(group, user);
+            }
+        } finally {
+            lock.unlock();
         }
     }
 
@@ -300,18 +320,23 @@ public class GroupManager {
      * @param user The user that starts the conversation
      * @param other The user to talk to
      */
-    public synchronized void openDirectGroup(User user, User other) {
-        if (user.equals(other)) {
-            logger.log(Level.INFO, "{0} tried to start a conversation with itself", user);
-            return;
-        }
-        Set<User> pair = Set.of(user, other);
-        if (!directGroups.containsKey(pair)) {
-            EncryptedGroup group = new EncryptedGroup(null);
-            group.users.add(user);
-            group.users.add(other);
-            directGroups.put(pair, group);
-            update(group);
+    public void openDirectGroup(User user, User other) {
+        lock.lock();
+        try {
+            if (user.equals(other)) {
+                logger.log(Level.INFO, "{0} tried to start a conversation with itself", user);
+                return;
+            }
+            Set<User> pair = Set.of(user, other);
+            if (!directGroups.containsKey(pair)) {
+                EncryptedGroup group = new EncryptedGroup(null);
+                group.users.add(user);
+                group.users.add(other);
+                directGroups.put(pair, group);
+                update(group);
+            }
+        } finally {
+            lock.unlock();
         }
     }
 
@@ -321,15 +346,20 @@ public class GroupManager {
      *
      * @param user The user, with the new name
      */
-    public synchronized void userRenamed(User user) {
-        // They were made for the old name
-        keyPackages.remove(user);
-        for (EncryptedGroup group : groupsOf(user)) {
-            Member member = group.members.get(user);
-            if (member != null) {
-                member.lost = true;
+    public void userRenamed(User user) {
+        lock.lock();
+        try {
+            // They were made for the old name
+            keyPackages.remove(user);
+            for (EncryptedGroup group : groupsOf(user)) {
+                Member member = group.members.get(user);
+                if (member != null) {
+                    member.lost = true;
+                }
+                update(group);
             }
-            update(group);
+        } finally {
+            lock.unlock();
         }
     }
 
@@ -338,16 +368,21 @@ public class GroupManager {
      *
      * @param user The user that disconnected
      */
-    public synchronized void userDisconnected(User user) {
-        keyPackages.remove(user);
-        for (EncryptedGroup group : groupsOf(user)) {
-            if (group.channel == null) {
-                directGroups.remove(Set.copyOf(group.users));
-                group.users.clear();
-                group.change = null;
-            } else {
-                removeUser(group, user);
+    public void userDisconnected(User user) {
+        lock.lock();
+        try {
+            keyPackages.remove(user);
+            for (EncryptedGroup group : groupsOf(user)) {
+                if (group.channel == null) {
+                    directGroups.remove(Set.copyOf(group.users));
+                    group.users.clear();
+                    group.change = null;
+                } else {
+                    removeUser(group, user);
+                }
             }
+        } finally {
+            lock.unlock();
         }
     }
 
@@ -357,15 +392,20 @@ public class GroupManager {
      * @param user The user of the client
      * @param groupId The id of the group
      */
-    public synchronized void rejoin(User user, ByteString groupId) {
-        EncryptedGroup group = findGroup(groupId);
-        Member member = (group != null ? group.members.get(user) : null);
-        if (member != null) {
-            member.lost = true;
-            group.blocked.remove(user);
-            update(group);
-        } else {
-            logger.log(Level.INFO, "{0} tried to rejoin a group it is not in", user);
+    public void rejoin(User user, ByteString groupId) {
+        lock.lock();
+        try {
+            EncryptedGroup group = findGroup(groupId);
+            Member member = (group != null ? group.members.get(user) : null);
+            if (member != null) {
+                member.lost = true;
+                group.blocked.remove(user);
+                update(group);
+            } else {
+                logger.log(Level.INFO, "{0} tried to rejoin a group it is not in", user);
+            }
+        } finally {
+            lock.unlock();
         }
     }
 
@@ -376,18 +416,23 @@ public class GroupManager {
      * @param user The member that made the commit
      * @param commit The commit, with a welcome if it adds a user
      */
-    public synchronized void handleCommit(User user, GroupCommit commit) {
-        EncryptedGroup group = findGroup(commit.getGroupId());
-        Change change = (group != null ? group.change : null);
-        boolean accepted = change != null && change.requestId == commit.getRequestId()
-                && user.equals(change.committer) && commit.getEpoch() == group.epoch
-                && !commit.getCommit().isEmpty()
-                && change.isAdd() != commit.getWelcome().isEmpty();
-        sender.accept(user, ProtoUtil.createCommitResult(commit, accepted));
-        if (accepted) {
-            applyChange(group, commit);
-        } else {
-            logger.log(Level.INFO, "Rejected commit from {0}", user);
+    public void handleCommit(User user, GroupCommit commit) {
+        lock.lock();
+        try {
+            EncryptedGroup group = findGroup(commit.getGroupId());
+            Change change = (group != null ? group.change : null);
+            boolean accepted = change != null && change.requestId == commit.getRequestId()
+                    && user.equals(change.committer) && commit.getEpoch() == group.epoch
+                    && !commit.getCommit().isEmpty()
+                    && change.isAdd() != commit.getWelcome().isEmpty();
+            sender.accept(user, ProtoUtil.createCommitResult(commit, accepted));
+            if (accepted) {
+                applyChange(group, commit);
+            } else {
+                logger.log(Level.INFO, "Rejected commit from {0}", user);
+            }
+        } finally {
+            lock.unlock();
         }
     }
 
@@ -399,17 +444,22 @@ public class GroupManager {
      *
      * @return false if the user isn't in the group
      */
-    public synchronized boolean relayChat(User user, ChatMessage message) {
-        EncryptedGroup group = findGroup(message.getGroupId());
-        boolean allowed = group != null && group.isActive(user);
-        if (allowed) {
-            // Fill in the rest ourselves rather than trusting the client
-            boolean isChannel = group.channel != null;
-            String destination = (isChannel ? group.channel : group.otherUser(user).getId());
-            sendToOthers(group, user, ProtoUtil.createEncryptedChatMessage(user.getId(),
-                    destination, isChannel, group.id, message.getEncryptedContent()));
+    public boolean relayChat(User user, ChatMessage message) {
+        lock.lock();
+        try {
+            EncryptedGroup group = findGroup(message.getGroupId());
+            boolean allowed = group != null && group.isActive(user);
+            if (allowed) {
+                // Fill in the rest ourselves rather than trusting the client
+                boolean isChannel = group.channel != null;
+                String destination = (isChannel ? group.channel : group.otherUser(user).getId());
+                sendToOthers(group, user, ProtoUtil.createEncryptedChatMessage(user.getId(),
+                        destination, isChannel, group.id, message.getEncryptedContent()));
+            }
+            return allowed;
+        } finally {
+            lock.unlock();
         }
-        return allowed;
     }
 
     /**
@@ -603,9 +653,14 @@ public class GroupManager {
      * @param group The group
      * @param user The user to add
      */
-    private synchronized void retryAdd(EncryptedGroup group, User user) {
-        if (group.blocked.remove(user)) {
-            update(group);
+    private void retryAdd(EncryptedGroup group, User user) {
+        lock.lock();
+        try {
+            if (group.blocked.remove(user)) {
+                update(group);
+            }
+        } finally {
+            lock.unlock();
         }
     }
 
@@ -615,12 +670,17 @@ public class GroupManager {
      * @param group The group
      * @param requestId The request that should have been answered by now
      */
-    private synchronized void commitTimedOut(EncryptedGroup group, long requestId) {
-        Change change = group.change;
-        if (change != null && change.requestId == requestId) {
-            logger.log(Level.WARNING, "{0} did not commit in time", change.committer);
-            change.failedCommitters.add(change.committer);
-            askNextCommitter(group);
+    private void commitTimedOut(EncryptedGroup group, long requestId) {
+        lock.lock();
+        try {
+            Change change = group.change;
+            if (change != null && change.requestId == requestId) {
+                logger.log(Level.WARNING, "{0} did not commit in time", change.committer);
+                change.failedCommitters.add(change.committer);
+                askNextCommitter(group);
+            }
+        } finally {
+            lock.unlock();
         }
     }
 
