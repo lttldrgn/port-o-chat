@@ -155,6 +155,22 @@ class ServerConnectionTest {
     }
 
     @Test
+    void listenerIsToldWhenUserNameIsInvalid() throws Exception {
+        CompletableFuture<Object> invalid = new CompletableFuture<>();
+        try (ChatServer server = new ChatServer()) {
+            ServerConnection connection = new ServerConnection(directory);
+            connection.addDataListener(listenFor("userNameInvalid", invalid));
+            connection.setUsername("x".repeat(Settings.MAX_USER_NAME_LENGTH + 1));
+            connection.connectToServer(InetAddress.getLoopbackAddress().getHostAddress(), server.port);
+            try {
+                invalid.get(10, TimeUnit.SECONDS);
+            } finally {
+                connection.disconnect();
+            }
+        }
+    }
+
+    @Test
     void clientsChatThroughRealServer() throws Exception {
         try (ChatServer server = new ChatServer()) {
             ChatClient alice = server.connect("alice", "alice-files");
@@ -429,7 +445,8 @@ class ServerConnectionTest {
     }
 
     /**
-     * Creates a listener that completes the future with the named method's first argument
+     * Creates a listener that completes the future with the named method's first argument,
+     * or null if it has none
      *
      * @param methodName Name of the listener method to wait for
      * @param result The future to complete
@@ -442,7 +459,7 @@ class ServerConnectionTest {
                 new Class<?>[]{ServerDataListener.class},
                 (proxy, method, args) -> {
                     if (method.getName().equals(methodName)) {
-                        result.complete(args[0]);
+                        result.complete(args != null ? args[0] : null);
                     }
                     return null;
                 });

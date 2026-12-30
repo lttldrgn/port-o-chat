@@ -278,6 +278,26 @@ public class ProtoUtil {
     }
 
     /**
+     * Create an InvalidUserName error. It doesn't contain the name, which could be huge.
+     * @return PortoChatMessage
+     */
+    public static PortoChatMessage createInvalidUserNameError() {
+        PortoChatMessage.Builder appMessage = PortoChatMessage.newBuilder();
+        appMessage.getErrorMessageBuilder().setErrorType(ErrorMessage.ErrorType.InvalidUserName);
+        return appMessage.build();
+    }
+
+    /**
+     * Create an InvalidChannelName error. It doesn't contain the name, which could be huge.
+     * @return PortoChatMessage
+     */
+    public static PortoChatMessage createInvalidChannelNameError() {
+        PortoChatMessage.Builder appMessage = PortoChatMessage.newBuilder();
+        appMessage.getErrorMessageBuilder().setErrorType(ErrorMessage.ErrorType.InvalidChannelName);
+        return appMessage.build();
+    }
+
+    /**
      * Create a ChannelDoesNotExist error message
      * @param channelId Channel ID that message was addressed to
      * @return PortoChatMessage

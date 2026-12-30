@@ -28,6 +28,7 @@ import java.util.logging.Logger;
 import javax.crypto.SecretKey;
 import com.lttldrgn.portochat.common.Settings;
 import com.lttldrgn.portochat.common.User;
+import com.lttldrgn.portochat.common.Util;
 import com.lttldrgn.portochat.common.encryption.EncryptionManager;
 import com.lttldrgn.portochat.common.protocol.DefaultData;
 import com.lttldrgn.portochat.common.network.event.NetEvent;
@@ -266,7 +267,7 @@ public class Server {
     private void handleRequest(User user, Request request, Socket socket) {
         switch (request.getRequestType()) {
             case ChannelJoin:
-                handleChannelJoinRequest(user, request);
+                handleChannelJoinRequest(user, request, socket);
                 break;
             case ChannelList: {
                 PortoChatMessage channelList = ProtoUtil.createChannelList(channelDatabase.getListOfChannels());
@@ -307,6 +308,13 @@ public class Server {
     }
 
     private void handleSetUserNameRequest(User user, String newName, Socket socket) {
+        if (!Util.isValidUserName(newName)) {
+            logger.log(Level.WARNING, "Rejecting user name with {0} characters from {1}",
+                    new Object[]{newName.length(), user});
+            connection.writeData(socket, new ProtoMessage(ProtoUtil.createInvalidUserNameError()));
+            return;
+        }
+
         // Set user info
         String oldUserName = user.getName();
         boolean rename = (oldUserName != null);
@@ -383,8 +391,15 @@ public class Server {
         sendToAllSockets(userSocketList, data);
     }
 
-    private void handleChannelJoinRequest(User user, Request request) {
+    private void handleChannelJoinRequest(User user, Request request, Socket socket) {
         String channel = request.getStringRequestData().getValue();
+        if (!Util.isValidChannelName(channel)) {
+            logger.log(Level.WARNING, "Rejecting channel name with {0} characters from {1}",
+                    new Object[]{channel.length(), user});
+            connection.writeData(socket, new ProtoMessage(ProtoUtil.createInvalidChannelNameError()));
+            return;
+        }
+
         if (channelDatabase.addUserToChannel(channel, user)) {
             // Created channel, notify all users
             notifyChannelStatusChange(channel, true);

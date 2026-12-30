@@ -35,6 +35,7 @@ import java.awt.event.WindowEvent;
 import java.awt.event.WindowFocusListener;
 import java.net.ConnectException;
 import java.net.UnknownHostException;
+import java.text.MessageFormat;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -70,6 +71,7 @@ import javax.swing.Timer;
 import javax.swing.event.ChangeEvent;
 import com.lttldrgn.portochat.client.mls.EncryptedChat;
 import com.lttldrgn.portochat.client.util.VersionChecker;
+import com.lttldrgn.portochat.common.Settings;
 import com.lttldrgn.portochat.common.User;
 import com.lttldrgn.portochat.server.ServerLauncherGUI;
 
@@ -91,6 +93,8 @@ public class Client extends JFrame implements ActionListener,
     private static final String COMBINED_VIEW = "COMBINED_VIEW";
     private static final String SPLIT_VIEW = "SPLIT_VIEW";
     private static final String SHOW_ABOUT_DIALOG = "SHOW_ABOUT_DIALOG";
+    /** The characters allowed in the names of users and channels */
+    private static final String NAME_PATTERN = "\\w*";
     private final HashMap<String, ChatPane> chatPaneMap = new HashMap<>();
     private final HashMap<String, ChatPane> channelPaneMap = new HashMap<>();
     private final DefaultListModel<String> contactListModel = new DefaultListModel<>();
@@ -456,31 +460,18 @@ public class Client extends JFrame implements ActionListener,
         } else if (e.getActionCommand().equals(CONNECT)) {
             connectToServer();
         } else if (e.getActionCommand().equals(CREATE_CHANNEL)) {
-            JTextField channelName = new JTextField();
-            channelName.setDocument(new FilteredPlainDoc("\\w*", 16));
-            Object msg[] = {messages.getString("Client.msg.EnterChannelNameToCreate"), channelName};
-            // Override selectInitialValue so the text field gets focus instead of the OK button
-            JOptionPane pane = new JOptionPane(msg, JOptionPane.QUESTION_MESSAGE,
-                    JOptionPane.OK_CANCEL_OPTION) {
-                @Override
-                public void selectInitialValue() {
-                    channelName.requestFocusInWindow();
-                }
-            };
-            JDialog dialog = pane.createDialog(rootPane,
-                    messages.getString("Client.title.ChannelCreation"));
-            dialog.setVisible(true);
-            dialog.dispose();
-            if (pane.getValue() instanceof Integer returnVal
-                    && returnVal == JOptionPane.OK_OPTION) {
-                if (channelName.getText().isEmpty()) {
+            // The # is added below
+            String channel = showNameDialog(messages.getString("Client.msg.EnterChannelNameToCreate"),
+                    messages.getString("Client.title.ChannelCreation"),
+                    JOptionPane.QUESTION_MESSAGE, Settings.MAX_CHANNEL_NAME_LENGTH - 1);
+            if (channel != null) {
+                if (channel.isEmpty()) {
                     JOptionPane.showMessageDialog(this, 
                             messages.getString("Client.msg.InvalidName"), 
                             messages.getString("Client.title.Error"), 
                             JOptionPane.ERROR_MESSAGE);
                     return;
                 }
-                String channel = channelName.getText();
                 if (!channel.startsWith("#"))
                     channel = "#" + channel;
                 joinChannel(channel);
@@ -534,7 +525,7 @@ public class Client extends JFrame implements ActionListener,
         JPanel optionPanel = new JPanel(new GridBagLayout());
         GridBagConstraints c = new GridBagConstraints();
         
-        JTextField userTextField = new JTextField(new FilteredPlainDoc("\\w*",16), username, 10);
+        JTextField userTextField = new JTextField(new FilteredPlainDoc(NAME_PATTERN, Settings.MAX_USER_NAME_LENGTH), username, 10);
         JTextField serverTextField = new JTextField(server);
         JTextField serverPortTextField = new JTextField(Integer.toString(serverPort));
         
@@ -725,16 +716,72 @@ public class Client extends JFrame implements ActionListener,
                     // The name comes from the server
                     JLabel nameInUse = GuiUtil.createPlainLabel("\"" + username + "\""
                             + messages.getString("Client.msg.AlreadyInUseEnterAnotherName"));
-                    String name = JOptionPane.showInputDialog(Client.this, nameInUse,
-                        messages.getString("Client.title.ChooseAnotherName"), JOptionPane.ERROR_MESSAGE);
-                    if (name != null) {
-                        connection.sendUsername(name);
-                    } else {
-                        disconnectFromServer();
-                    }
+                    chooseAnotherName(nameInUse);
                 }
             });
         }
+    }
+
+    @Override
+    public void userNameInvalid() {
+        if (!connected) {
+            SwingUtilities.invokeLater(() -> chooseAnotherName(getNameLengthMessage()));
+        }
+    }
+
+    private String getNameLengthMessage() {
+        return MessageFormat.format(messages.getString("Client.msg.UserNameLength"),
+                Settings.MAX_USER_NAME_LENGTH);
+    }
+
+    /**
+     * Asks for another user name and sends it to the server, or disconnects if
+     * the user cancels
+     *
+     * @param reason Why the last name can't be used, a text or a component
+     */
+    private void chooseAnotherName(Object reason) {
+        String title = messages.getString("Client.title.ChooseAnotherName");
+        String name = showNameDialog(reason, title, JOptionPane.ERROR_MESSAGE,
+                Settings.MAX_USER_NAME_LENGTH);
+        while (name != null && name.isEmpty()) {
+            name = showNameDialog(getNameLengthMessage(), title, JOptionPane.ERROR_MESSAGE,
+                    Settings.MAX_USER_NAME_LENGTH);
+        }
+        if (name == null) {
+            disconnectFromServer();
+        } else if (connection != null) {
+            // The connection can be lost while the dialog is open
+            connection.sendUsername(name);
+        }
+    }
+
+    /**
+     * Asks for the name of a user or channel
+     *
+     * @param message What to show above the text field, a text or a component
+     * @param title Title of the dialog
+     * @param messageType One of the message types of JOptionPane
+     * @param maxLength The most characters that can be entered
+     *
+     * @return The name (can be empty), null if the user cancelled
+     */
+    private String showNameDialog(Object message, String title, int messageType, int maxLength) {
+        JTextField nameField = new JTextField(new FilteredPlainDoc(NAME_PATTERN, maxLength), "", 0);
+        // Override selectInitialValue so the text field gets focus instead of the OK button
+        JOptionPane pane = new JOptionPane(new Object[]{message, nameField}, messageType,
+                JOptionPane.OK_CANCEL_OPTION) {
+            @Override
+            public void selectInitialValue() {
+                nameField.requestFocusInWindow();
+            }
+        };
+        JDialog dialog = pane.createDialog(this, title);
+        dialog.setVisible(true);
+        dialog.dispose();
+        boolean confirmed = pane.getValue() instanceof Integer returnVal
+                && returnVal == JOptionPane.OK_OPTION;
+        return (confirmed ? nameField.getText() : null);
     }
 
     private void addUser(final User user) {

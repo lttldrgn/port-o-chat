@@ -34,6 +34,7 @@ import java.beans.PropertyChangeListener;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.text.MessageFormat;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -179,8 +180,8 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
                 if (e.getKeyCode() == KeyEvent.VK_ENTER) {
 
                     String text = textEntry.getText();
-                    if (!text.isEmpty()) {
-                        processInputMessage(text);
+                    // A message that is too long stays, so it can be shortened
+                    if (!text.isEmpty() && processInputMessage(text)) {
                         textEntry.setText("");
                     }
                     e.consume();
@@ -608,9 +609,12 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
      * Processes the input message from the chat pane.
      * 
      * @param message The message to process
+     *
+     * @return false if the message is too long, so it was neither shown nor sent
      */
-    void processInputMessage(String message) {
-        
+    boolean processInputMessage(String message) {
+        boolean accepted = true;
+
         // Check for an action
         boolean action = message.startsWith(Settings.COMMAND_PREFIX + "me");
 
@@ -622,24 +626,33 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
             if (action) {
                 message = message.replaceFirst(Settings.COMMAND_PREFIX + "me", "");
             }
-            
-            // Display message
-            String insertText;
-            if (action) {
-                insertText = "<span class=\"boldaction\">"
-                        + Util.getTimestamp() + " " + GuiUtil.escapeHtml(myUserName)
-                        + ": </span>" + "<span class=\"action\">"
-                        + GuiUtil.escapeHtml(message) + "</span><br>";
+            accepted = message.length() <= Settings.MAX_MESSAGE_LENGTH;
+            if (accepted) {
+                showAndSend(action, message);
             } else {
-                insertText = "<b>" + Util.getTimestamp() + " "
-                        + GuiUtil.escapeHtml(myUserName) + ": </b>" + convertLinks(message)
-                        + "<br>";
-
+                showInfoMessage(MessageFormat.format(messages.getString("ChatPane.msg.MessageTooLong"),
+                        message.length(), Settings.MAX_MESSAGE_LENGTH), "disconnect");
             }
-            appendToChatText(insertText);
-            
-            sendMessage(action, message);
         }
+        return accepted;
+    }
+
+    private void showAndSend(boolean action, String message) {
+        // Display message
+        String insertText;
+        if (action) {
+            insertText = "<span class=\"boldaction\">"
+                    + Util.getTimestamp() + " " + GuiUtil.escapeHtml(myUserName)
+                    + ": </span>" + "<span class=\"action\">"
+                    + GuiUtil.escapeHtml(message) + "</span><br>";
+        } else {
+            insertText = "<b>" + Util.getTimestamp() + " "
+                    + GuiUtil.escapeHtml(myUserName) + ": </b>" + convertLinks(message)
+                    + "<br>";
+        }
+        appendToChatText(insertText);
+
+        sendMessage(action, message);
     }
     
     /**

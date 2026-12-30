@@ -396,6 +396,12 @@ public class ServerConnection {
                 case IncompatibleVersion:
                     fireIncompatibleServer();
                     break;
+                case InvalidUserName:
+                    listeners.forEach(ServerDataListener::userNameInvalid);
+                    break;
+                case InvalidChannelName:
+                    logger.log(Level.WARNING, "The server rejected the name of a channel");
+                    break;
                 case UserNameInUse:
                     for (ServerDataListener listener : listeners) {
                         listener.handleServerConnection(errorMessage.getAdditionalMessage(), false);

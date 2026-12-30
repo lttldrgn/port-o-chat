@@ -25,6 +25,7 @@ import com.google.protobuf.ByteString;
 import com.lttldrgn.portochat.client.mls.EncryptedChat.ReceivedMessage;
 import com.lttldrgn.portochat.client.mls.EncryptedChat.Status;
 import com.lttldrgn.portochat.client.mls.EncryptedChat.UserKey;
+import com.lttldrgn.portochat.common.Settings;
 import com.lttldrgn.portochat.common.User;
 import com.lttldrgn.portochat.common.protocol.ProtoUtil;
 import com.lttldrgn.portochat.proto.Portochat.PortoChatMessage;
@@ -346,8 +347,8 @@ class EncryptedChatTest {
         Client bob = new Client("bob");
         String id = bob.user.getId();
 
-        assertFalse(alice.chat.send(id, false, false, "x".repeat(EncryptedChat.MAX_TEXT_BYTES)));
-        String longest = "x".repeat(EncryptedChat.MAX_TEXT_BYTES - 10);
+        assertFalse(alice.chat.send(id, false, false, "x".repeat(Settings.MAX_MESSAGE_LENGTH + 1)));
+        String longest = "\u3042".repeat(Settings.MAX_MESSAGE_LENGTH);
         for (int i = 0; i < EncryptedChat.MAX_WAITING_MESSAGES; i++) {
             assertTrue(alice.chat.send(id, false, false, longest));
         }
