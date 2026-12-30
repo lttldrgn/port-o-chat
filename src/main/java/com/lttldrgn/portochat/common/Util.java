@@ -55,4 +55,26 @@ public class Util {
 
         return c;
     }
+
+    /**
+     * Checks the length of a user name
+     *
+     * @param name The name to check
+     *
+     * @return true if the name isn't empty or too long
+     */
+    public static boolean isValidUserName(String name) {
+        return !name.isEmpty() && name.length() <= Settings.MAX_USER_NAME_LENGTH;
+    }
+
+    /**
+     * Checks the length of a channel name
+     *
+     * @param name The name to check, including the leading #
+     *
+     * @return true if the name isn't empty or too long
+     */
+    public static boolean isValidChannelName(String name) {
+        return !name.isEmpty() && name.length() <= Settings.MAX_CHANNEL_NAME_LENGTH;
+    }
 }

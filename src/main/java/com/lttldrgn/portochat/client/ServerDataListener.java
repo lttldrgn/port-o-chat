@@ -74,6 +74,12 @@ public interface ServerDataListener {
      * @param success True if connection was successful to the server
      */
     public void handleServerConnection(String username, boolean success);
+
+    /**
+     * This method is called when the server rejects the user name because it is
+     * empty or too long
+     */
+    public void userNameInvalid();
     
     /**
      * Notification from the server when a message is sent to a user that does not exist

@@ -135,6 +135,60 @@ class ServerIntegrationTest {
     }
 
     @Test
+    void userNameLengthIsLimited() throws Exception {
+        TestClient client = client();
+        assertUserNameRejected(client, "");
+        assertUserNameRejected(client, longName("u", Settings.MAX_USER_NAME_LENGTH + 1));
+
+        // The same connection can try again
+        client.register(longName("u", Settings.MAX_USER_NAME_LENGTH));
+    }
+
+    @Test
+    void rejectedRenameKeepsOldName() throws Exception {
+        TestClient alice = registeredClient("alice");
+        assertUserNameRejected(alice, longName("a", Settings.MAX_USER_NAME_LENGTH + 1));
+
+        alice.send(ProtoUtil.createUserListRequest());
+        PortoChatMessage users = alice.waitFor(PortoChatMessage::hasUserList);
+        assertTrue(users.getUserList().getUsersList().stream()
+                .anyMatch(u -> u.getId().equals(alice.id) && u.getName().equals(alice.name)));
+    }
+
+    @Test
+    void channelNameLengthIsLimited() throws Exception {
+        TestClient alice = registeredClient("alice");
+        String longest = longName("#", Settings.MAX_CHANNEL_NAME_LENGTH);
+        String tooLong = longName("#", Settings.MAX_CHANNEL_NAME_LENGTH + 1);
+        for (String channel : List.of("", tooLong)) {
+            alice.send(ProtoUtil.createChannelJoinRequest(channel));
+            PortoChatMessage error = alice.waitFor(PortoChatMessage::hasErrorMessage);
+            assertEquals(ErrorMessage.ErrorType.InvalidChannelName,
+                    error.getErrorMessage().getErrorType());
+        }
+        alice.join(longest);
+
+        alice.send(ProtoUtil.createChannelListRequest());
+        List<String> channels = alice.waitFor(PortoChatMessage::hasChannelList)
+                .getChannelList().getChannels().getValuesList();
+        assertTrue(channels.contains(longest));
+        assertFalse(channels.contains(tooLong));
+        assertFalse(channels.contains(""));
+    }
+
+    private static void assertUserNameRejected(TestClient client, String name) throws InterruptedException {
+        client.send(ProtoUtil.createSetUserNameRequest(name));
+        PortoChatMessage reply = client.waitFor(
+                m -> m.hasErrorMessage() || m.hasNotification() && m.getNotification().hasUserNameSet());
+        assertEquals(ErrorMessage.ErrorType.InvalidUserName, reply.getErrorMessage().getErrorType());
+    }
+
+    private static String longName(String prefix, int length) {
+        String name = uniqueName(prefix);
+        return name + "x".repeat(length - name.length());
+    }
+
+    @Test
     void chatFromUnregisteredUserIsDropped() throws Exception {
         TestClient bob = registeredClient("bob");
         TestClient unnamed = client();

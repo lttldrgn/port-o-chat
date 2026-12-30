@@ -27,5 +27,9 @@ public class Settings {
       * older clients or servers can't handle.
       */
      public static final int PROTOCOL_VERSION = 2;
+     /** The most characters a user name can have */
+     public static final int MAX_USER_NAME_LENGTH = 24;
+     /** The most characters a channel name can have, including the leading # */
+     public static final int MAX_CHANNEL_NAME_LENGTH = 25;
      public static final String COMMAND_PREFIX = "/";
 }
