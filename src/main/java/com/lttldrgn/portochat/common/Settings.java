@@ -31,5 +31,7 @@ public class Settings {
      public static final int MAX_USER_NAME_LENGTH = 24;
      /** The most characters a channel name can have, including the leading # */
      public static final int MAX_CHANNEL_NAME_LENGTH = 25;
+     /** The most characters a chat message can have */
+     public static final int MAX_MESSAGE_LENGTH = 2048;
      public static final String COMMAND_PREFIX = "/";
 }

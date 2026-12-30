@@ -20,6 +20,7 @@ import com.google.protobuf.ByteString;
 import com.google.protobuf.InvalidProtocolBufferException;
 import com.lttldrgn.portochat.client.mls.MlsManager.DecryptedMessage;
 import com.lttldrgn.portochat.client.mls.MlsManager.MembershipChange;
+import com.lttldrgn.portochat.common.Settings;
 import com.lttldrgn.portochat.common.protocol.ProtoUtil;
 import com.lttldrgn.portochat.proto.Portochat.ChatContent;
 import com.lttldrgn.portochat.proto.Portochat.ChatMessage;
@@ -53,8 +54,6 @@ import java.util.logging.Logger;
 public class EncryptedChat {
 
     static final int KEY_PACKAGE_COUNT = 10;
-    /** Leaves room in a network frame for the encryption and addressing */
-    static final int MAX_TEXT_BYTES = 60000;
     static final int MAX_WAITING_MESSAGES = 100;
     private static final int MAX_REJOINS = 5;
     private static final Logger logger = Logger.getLogger(EncryptedChat.class.getName());
@@ -196,7 +195,7 @@ public class EncryptedChat {
         Conversation conversation = conversations.computeIfAbsent(target, k -> new Conversation());
 
         boolean sent = false;
-        if (content.getSerializedSize() > MAX_TEXT_BYTES) {
+        if (text.length() > Settings.MAX_MESSAGE_LENGTH) {
             logger.log(Level.WARNING, "Message is too long to send");
         } else if (conversation.blocked) {
             logger.log(Level.WARNING, "Message not sent, because there is no usable encrypted group");

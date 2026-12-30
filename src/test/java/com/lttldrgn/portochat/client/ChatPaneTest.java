@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.lttldrgn.portochat.common.Settings;
 import com.lttldrgn.portochat.common.User;
 import java.awt.Component;
 import java.awt.Container;
@@ -103,6 +104,20 @@ class ChatPaneTest {
             }
             assertTrue(text.contains(IMAGE + "me: text"), text);
             assertTrue(text.contains(IMAGE + "me: acts"), text);
+        });
+    }
+
+    @Test
+    void tooLongMessagesAreNotAccepted() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            ChatPane pane = ChatPane.createChatPane(null, "#c", "me", true);
+            String longest = "x".repeat(Settings.MAX_MESSAGE_LENGTH);
+            assertFalse(pane.processInputMessage(longest + "x"));
+            assertFalse(pane.processInputMessage("/me" + longest + "x"));
+            assertFalse(find(pane).getText().contains("xxx"), "Rejected text is shown");
+
+            assertTrue(pane.processInputMessage(longest));
+            assertTrue(pane.processInputMessage("/me" + longest));
         });
     }
 
