@@ -437,9 +437,7 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
             @Override
             public void run() {
                 if (joined) {
-                    if (!participantListModel.contains(user.getName())) {
-                        participantListModel.addElement(user.getName());
-
+                    if (GuiUtil.addSorted(participantListModel, user.getName())) {
                         String message = "<span class=\"joinpart\">" + 
                                 Util.getTimestamp() + " " + GuiUtil.escapeHtml(user.toString()) +
                                 messages.getString("ChatPane.msg.HasJoinedTheChannel") +
