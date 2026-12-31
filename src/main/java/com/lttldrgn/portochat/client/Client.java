@@ -330,6 +330,8 @@ public class Client extends JFrame implements ActionListener,
         getContentPane().add(splitPane);
         pack();
         currentView = View.COMBINED;
+        // The chats are now in this window, which already has the focus
+        timerListener.clearNotifications();
     }
     
     private void setSplitView() {
@@ -1150,12 +1152,10 @@ public class Client extends JFrame implements ActionListener,
         
         private String currentTitle;
         private final String dialogTitle = messages.getString("client.title.DialogTitle");
-        private boolean isWindows = false;
-        private volatile boolean messageReceived = false;
-        
-        public NotificationTimerListener() {
-            isWindows = System.getProperty("os.name").contains("Windows");
-        }
+        // The chat dialog has no taskbar icon of its own, so always use the main window's
+        private final TaskbarNotifier taskbarNotifier = new TaskbarNotifier(Client.this);
+        private boolean messageReceived = false;
+        private int unreadCount = 0;
         
         @Override
         public void actionPerformed(ActionEvent e) {
@@ -1183,24 +1183,39 @@ public class Client extends JFrame implements ActionListener,
             }
         }
         
+        /**
+         * Alerts the user to a new message if the window with the chats isn't
+         * active. Can be called from any thread.
+         */
         public void notifyMessageReceived() {
-            if (currentView == View.COMBINED) {
-                if (!Client.this.isActive()) {
+            SwingUtilities.invokeLater(() -> {
+                boolean chatActive = (currentView == View.COMBINED
+                        ? Client.this.isActive() : chatContainerDialog.isActive());
+                if (!chatActive) {
                     messageReceived = true;
-                    if (isWindows) {
-                        // flash taskbar icon in windows
-                        toFront();
+                    unreadCount++;
+                    taskbarNotifier.setUnreadCount(unreadCount);
+                    if (!Client.this.isActive()) {
+                        taskbarNotifier.requestAttention();
                     }
                 }
-            } else {
-                // split view
-                if (!chatContainerDialog.isActive()) {
-                    messageReceived = true;
-                    if (isWindows) {
-                        // flash taskbar icon in windows
-                        chatContainerDialog.toFront();
-                    }
-                }
+            });
+        }
+        
+        /**
+         * Removes the alerts for messages the user can see now
+         */
+        public void clearNotifications() {
+            messageReceived = false;
+            if (unreadCount > 0) {
+                unreadCount = 0;
+                taskbarNotifier.setUnreadCount(0);
+            }
+            if (currentTitle != null) {
+                setTitle(currentTitle);
+            }
+            if (chatContainerDialog != null) {
+                chatContainerDialog.setTitle(dialogTitle);
             }
         }
         
@@ -1213,15 +1228,9 @@ public class Client extends JFrame implements ActionListener,
             
             // handle the case where the title has been reset but user has not
             // regained focus
-            if (e.getSource().equals(Client.this) && currentView == View.COMBINED) {
-                messageReceived = false;
-                if (currentTitle != null) {
-                    setTitle(currentTitle);
-                }
-            } else if (e.getSource().equals(chatContainerDialog)) {
-                // split view, update dialog instead
-                messageReceived = false;
-                chatContainerDialog.setTitle(dialogTitle);
+            if ((e.getSource().equals(Client.this) && currentView == View.COMBINED)
+                    || e.getSource().equals(chatContainerDialog)) {
+                clearNotifications();
             }
         }
 
