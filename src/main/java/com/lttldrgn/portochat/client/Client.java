@@ -785,11 +785,7 @@ public class Client extends JFrame implements ActionListener,
     }
 
     private void addUser(final User user) {
-        SwingUtilities.invokeLater(() -> {
-            if (!contactListModel.contains(user.getName())) {
-                contactListModel.addElement(user.getName());
-            }
-        });
+        SwingUtilities.invokeLater(() -> GuiUtil.addSorted(contactListModel, user.getName()));
     }
     
     private void removeUser(final User user) {
@@ -813,10 +809,7 @@ public class Client extends JFrame implements ActionListener,
     }
     
     private void addChannelToList(final String channel) {
-        SwingUtilities.invokeLater(() -> {
-            if (!channelListModel.contains(channel))
-                channelListModel.addElement(channel);
-        });
+        SwingUtilities.invokeLater(() -> GuiUtil.addSorted(channelListModel, channel));
     }
     
     private void removeChannelFromList(final String channel) {

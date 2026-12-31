@@ -6,9 +6,12 @@
 package com.lttldrgn.portochat.client;
 
 import java.awt.Point;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.prefs.Preferences;
 import java.util.ResourceBundle;
 import javax.swing.DefaultListCellRenderer;
+import javax.swing.DefaultListModel;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.ListCellRenderer;
@@ -83,6 +86,30 @@ public class GuiUtil {
      */
     static ListCellRenderer<Object> createPlainRenderer() {
         return disableHtml(new DefaultListCellRenderer());
+    }
+
+    // Names that only differ in case are different names
+    private static final Comparator<String> NAME_ORDER =
+            String.CASE_INSENSITIVE_ORDER.thenComparing(Comparator.naturalOrder());
+
+    /**
+     * Adds a name to a list that is sorted by name, ignoring case, unless the
+     * list already contains it. Call this on the EDT.
+     *
+     * @param model The list to add to. All its names must have been added with
+     * this method.
+     * @param name The name of a user or channel
+     *
+     * @return True if the name was added, false if it was already in the list
+     */
+    static boolean addSorted(DefaultListModel<String> model, String name) {
+        int index = Collections.binarySearch(Collections.list(model.elements()), name, NAME_ORDER);
+        boolean added = index < 0;
+        if (added) {
+            // binarySearch returns -(insertion point) - 1 for a missing name
+            model.add(-index - 1, name);
+        }
+        return added;
     }
 
     private static final int X_DEFAULT = 0;
