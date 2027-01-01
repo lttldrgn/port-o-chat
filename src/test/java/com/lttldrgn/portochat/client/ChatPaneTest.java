@@ -25,6 +25,7 @@ import com.lttldrgn.portochat.common.User;
 import com.lttldrgn.portochat.common.Util;
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.geom.Rectangle2D;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -39,7 +40,8 @@ import javax.swing.text.html.HTMLDocument;
 import org.junit.jupiter.api.Test;
 
 /**
- * Tests that text from other users can't add HTML to the client
+ * Tests how messages are shown, and that text from other users can't add HTML to
+ * the client
  */
 class ChatPaneTest {
 
@@ -191,6 +193,70 @@ class ChatPaneTest {
             assertTrue(pane.processInputMessage(longest));
             assertTrue(pane.processInputMessage("/me" + longest));
         });
+    }
+
+    @Test
+    void longTextWithoutSpacesWraps() throws Exception {
+        String words = "Lorem ipsum dolor sit amet ".repeat(20).trim();
+        for (String text : List.of("x".repeat(300), "see https://example.com/" + "path/segment-".repeat(25),
+                words.replace(' ', '\u00a0'))) {
+            SwingUtilities.invokeAndWait(() -> {
+                ChatPane pane = ChatPane.createChatPane(null, "#c", "me", true);
+                LocalDateTime time = LocalDate.now().atTime(12, 0);
+                pane.showMessage("bob", false, words, false, time);
+                pane.showMessage("bob", false, text, false, time);
+                pane.showMessage("bob", true, text, false, time);
+                pane.setSize(600, 400);
+                // The scroll bar changes the width, so this takes more than one pass
+                for (int i = 0; i < 3; i++) {
+                    layOut(pane);
+                }
+
+                JTextPane view = find(pane);
+                assertTrue(view.getParent().getWidth() > 0, "No layout");
+                assertEquals(view.getParent().getWidth(), view.getWidth(), "Wider than visible for " + text);
+                assertWraps(view, words, true);
+                assertWraps(view, text, false);
+            });
+        }
+    }
+
+    /**
+     * Checks that text is shown unchanged, on several lines and within the view
+     *
+     * @param view The view that shows the text
+     * @param expected The text to look for
+     * @param wholeWords True if no word may be split between lines
+     */
+    private static void assertWraps(JTextPane view, String expected, boolean wholeWords) {
+        try {
+            String text = view.getDocument().getText(0, view.getDocument().getLength());
+            int start = text.indexOf(expected);
+            assertTrue(start >= 0, expected + " not in " + text);
+            int lines = 1;
+            for (int i = start + 1; i < start + expected.length(); i++) {
+                Rectangle2D previous = view.modelToView2D(i - 1);
+                Rectangle2D current = view.modelToView2D(i);
+                assertTrue(current.getX() <= view.getWidth(), "Outside of the view");
+                if (current.getY() > previous.getY()) {
+                    lines++;
+                    assertTrue(!wholeWords || text.charAt(i - 1) == ' ', "Word is split");
+                }
+            }
+            assertTrue(lines > 1, "Not wrapped: " + expected);
+        } catch (javax.swing.text.BadLocationException ex) {
+            throw new AssertionError(ex);
+        }
+    }
+
+    // validate() does nothing without a window
+    private static void layOut(Container container) {
+        container.doLayout();
+        for (Component child : container.getComponents()) {
+            if (child instanceof Container inner) {
+                layOut(inner);
+            }
+        }
     }
 
     @Test
