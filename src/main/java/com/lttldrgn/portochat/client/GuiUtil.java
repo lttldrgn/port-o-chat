@@ -5,9 +5,12 @@
 
 package com.lttldrgn.portochat.client;
 
+import java.awt.Color;
+import java.awt.Component;
 import java.awt.Point;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.List;
 import java.util.prefs.Preferences;
 import java.util.ResourceBundle;
 import javax.swing.DefaultListCellRenderer;
@@ -86,6 +89,61 @@ public class GuiUtil {
      */
     static ListCellRenderer<Object> createPlainRenderer() {
         return disableHtml(new DefaultListCellRenderer());
+    }
+
+    // Dark enough to read on a white or lightly tinted background, and different
+    // from the colors ChatPane uses for joins, actions, disconnects and errors
+    private static final List<Color> USER_COLORS = List.of(
+            new Color(0xB3261E), // red
+            new Color(0x00695C), // teal
+            new Color(0x8A4B08), // brown
+            new Color(0x1F5FBF), // blue
+            new Color(0xB0165E), // raspberry
+            new Color(0x636300), // olive
+            new Color(0x5B3FC4), // indigo
+            new Color(0x00688A), // cyan
+            new Color(0x6E2C2C), // maroon
+            new Color(0x4A5A68)); // slate
+
+    /**
+     * Gets the color for the name of a user. A name always has the same color,
+     * but different names can share one.
+     *
+     * @param name The name of a user
+     *
+     * @return The color to show the name in
+     */
+    static Color getUserColor(String name) {
+        return USER_COLORS.get(Math.floorMod(name.hashCode(), USER_COLORS.size()));
+    }
+
+    /**
+     * Converts a color for use in HTML
+     *
+     * @param color The color to convert, its transparency is ignored
+     *
+     * @return The color in the format #rrggbb
+     */
+    static String toHtmlColor(Color color) {
+        return String.format("#%06x", color.getRGB() & 0xFFFFFF);
+    }
+
+    /**
+     * Creates a list renderer that shows the names of users in their colors, and
+     * doesn't interpret them as HTML
+     *
+     * @return A renderer for a list of user names
+     */
+    static ListCellRenderer<Object> createUserRenderer() {
+        ListCellRenderer<Object> renderer = createPlainRenderer();
+        return (list, value, index, selected, focused) -> {
+            Component cell = renderer.getListCellRendererComponent(list, value, index, selected, focused);
+            // The color of a selected name has to fit the selection's background
+            if (!selected) {
+                cell.setForeground(getUserColor(value.toString()));
+            }
+            return cell;
+        };
     }
 
     // Names that only differ in case are different names

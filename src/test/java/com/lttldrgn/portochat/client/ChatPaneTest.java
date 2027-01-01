@@ -22,9 +22,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.lttldrgn.portochat.common.Settings;
 import com.lttldrgn.portochat.common.User;
+import com.lttldrgn.portochat.common.Util;
 import java.awt.Component;
 import java.awt.Container;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
+import java.util.regex.Pattern;
 import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JTextPane;
@@ -40,6 +44,7 @@ import org.junit.jupiter.api.Test;
 class ChatPaneTest {
 
     private static final String IMAGE = "<img src=\"http://127.0.0.1:1/x.png\">";
+    private static final String TIME = "\\d{1,2}:\\d\\d \\S+";
 
     @Test
     void linksKeepTheirCaseAndAreEscaped() {
@@ -78,8 +83,8 @@ class ChatPaneTest {
             } catch (javax.swing.text.BadLocationException ex) {
                 throw new AssertionError(ex);
             }
-            for (String expected : List.of(IMAGE + "joiner has joined", IMAGE + "sender: ",
-                    IMAGE + "text &lt; x", IMAGE + "actor: ", IMAGE + "acts",
+            for (String expected : List.of(IMAGE + "joiner has joined", IMAGE + "sender ",
+                    IMAGE + "text &lt; x", IMAGE + "actor " + IMAGE + "acts", IMAGE + "acts",
                     IMAGE + "info", IMAGE + "warning")) {
                 assertTrue(text.contains(expected), expected + " not in " + text);
             }
@@ -102,9 +107,76 @@ class ChatPaneTest {
             } catch (javax.swing.text.BadLocationException ex) {
                 throw new AssertionError(ex);
             }
-            assertTrue(text.contains(IMAGE + "me: text"), text);
-            assertTrue(text.contains(IMAGE + "me: acts"), text);
+            assertTrue(Pattern.compile(Pattern.quote(IMAGE + "me ") + TIME + "\\s*text\\s*"
+                    + TIME + " " + Pattern.quote(IMAGE + "me acts")).matcher(text).find(), text);
         });
+    }
+
+    @Test
+    void dateIsShownAboveTheFirstLineOfADay() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            ChatPane pane = ChatPane.createChatPane(null, "#c", "me", false);
+            LocalDateTime lateToday = LocalDate.now().atTime(23, 59);
+            LocalDateTime tomorrow = lateToday.plusMinutes(1);
+            String date = Pattern.quote(Util.formatDate(tomorrow.toLocalDate()));
+            pane.showMessage("bob", false, "one", false, lateToday);
+            assertEquals(1, count(pane, "bob " + TIME));
+
+            // Not grouped with the message from the day before
+            pane.showMessage("bob", false, "two", false, tomorrow);
+            pane.showMessage("alice", false, "three", false, tomorrow);
+            pane.showMessage("alice", true, "acts", false, tomorrow);
+            assertEquals(1, count(pane, date + "\\s*bob " + TIME + "\\s*two"));
+            assertEquals(1, count(pane, "alice " + TIME + "\\s*three"));
+            assertEquals(1, count(pane, date));
+
+            pane.showMessage("alice", true, "acts", false, tomorrow.plusDays(1));
+            String nextDate = Pattern.quote(Util.formatDate(tomorrow.toLocalDate().plusDays(1)));
+            assertEquals(1, count(pane, nextDate + "\\s*" + TIME + " alice acts"));
+        });
+    }
+
+    @Test
+    void messagesInARowShareTheNameAndTime() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            ChatPane pane = ChatPane.createChatPane(null, "#c", "me", false);
+            LocalDateTime time = LocalDate.now().atTime(12, 0);
+            pane.showMessage("bob", false, "one", false, time);
+            pane.showMessage("bob", false, "two", false, time.plusMinutes(4));
+            assertEquals(1, count(pane, "bob " + TIME + "\\s*one\\s*two"));
+
+            // The time is measured from the one that is shown
+            pane.showMessage("bob", false, "three", false, time.plusMinutes(5));
+            assertEquals(2, count(pane, "bob " + TIME));
+            pane.showMessage("bob", false, "four", false, time);
+            assertEquals(3, count(pane, "bob " + TIME), "Clock was set back");
+
+            pane.showMessage("alice", false, "five", false, time);
+            pane.showMessage("bob", false, "six", false, time);
+            assertEquals(4, count(pane, "bob " + TIME), "Another user wrote");
+            pane.showMessage("bob", false, "seven", true, time);
+            assertEquals(5, count(pane, "bob " + TIME), "Own message");
+
+            pane.showMessage("bob", true, "acts", true, time);
+            pane.showMessage("bob", false, "eight", true, time);
+            assertEquals(6, count(pane, "bob " + TIME), "After an action");
+            pane.processInputMessage("/unknown");
+            pane.showMessage("bob", false, "nine", true, time);
+            assertEquals(7, count(pane, "bob " + TIME), "After another line");
+            pane.processInputMessage("/clear");
+            pane.showMessage("bob", false, "eleven", true, time);
+            assertEquals(1, count(pane, "bob " + TIME), "After clearing");
+        });
+    }
+
+    private static int count(ChatPane pane, String regex) {
+        HTMLDocument document = (HTMLDocument) find(pane).getDocument();
+        try {
+            return (int) Pattern.compile(regex)
+                    .matcher(document.getText(0, document.getLength())).results().count();
+        } catch (javax.swing.text.BadLocationException ex) {
+            throw new AssertionError(ex);
+        }
     }
 
     @Test

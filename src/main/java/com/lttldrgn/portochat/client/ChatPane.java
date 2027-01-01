@@ -35,6 +35,9 @@ import java.io.IOException;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.text.MessageFormat;
+import java.time.Duration;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -74,6 +77,10 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
 
     private static final Logger logger =
             Logger.getLogger(ChatPane.class.getName());
+    private static final String MESSAGE_STYLE = "message";
+    private static final String OWN_MESSAGE_STYLE = "own";
+    // How long messages are shown below the same name and time
+    private static final Duration GROUP_DURATION = Duration.ofMinutes(5);
     private static final Color BLOCKED_COLOR = new Color(180, 0, 0);
     private final ResourceBundle messages = ResourceBundle.getBundle("portochat/resource/MessagesBundle", java.util.Locale.getDefault());
     private DefaultListModel<String> participantListModel = null;
@@ -87,6 +94,12 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
     private boolean isChannel = false;
     private Element chatTextElement = null; // element that chat text is inserted
     private HTMLDocument htdoc = null;
+    private LocalDate lastDate = LocalDate.now(); // day of the last line
+    // The name and time that a following message can be grouped under, the user
+    // is null if the next message needs its own
+    private String groupUser = null;
+    private String groupStyle = null;
+    private LocalDateTime groupTime = null;
     private final Client rootWindow;
     private final JLabel encryptionLabel = new JLabel();
     private final JButton verifyKeys = new JButton(messages.getString("ChatPane.button.VerifyKeys"));
@@ -129,7 +142,7 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
         if (isChannel) {
             participantListModel = new DefaultListModel<>();
             participantList = new JList<>(participantListModel);
-            participantList.setCellRenderer(GuiUtil.createPlainRenderer());
+            participantList.setCellRenderer(GuiUtil.createUserRenderer());
 
             participantList.addMouseListener(new MouseAdapter() {
                 @Override
@@ -243,19 +256,27 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
         // define styles
         startContent.append("<style type=\"text/css\">");
         startContent.append(".joinpart {color:rgb(0, 153, 0); font-style:italic}");
+        startContent.append(".header {padding-top:3px; font-size:16pt}");
+        startContent.append("." + MESSAGE_STYLE + " {padding-bottom:3px}");
+        startContent.append("." + OWN_MESSAGE_STYLE + " {padding-bottom:3px; background-color:rgb(232, 240, 250)}");
+        startContent.append(".date {margin-top:8px; margin-bottom:5px; padding:3px; text-align:center; "
+                + "font-weight:bold; color:rgb(70, 70, 70); background-color:rgb(228, 228, 228)}");
+        startContent.append(".time {color:rgb(100, 100, 100)}");
+        startContent.append(".headertime {color:rgb(100, 100, 100); font-size:11pt}");
         startContent.append(".bold {font-weight:bold; }");
-        startContent.append(".boldaction {color:rgb(145, 25, 139); font-weight:bold; font-style:italic}");
+        startContent.append(".boldaction {font-weight:bold; font-style:italic}");
         startContent.append(".action {color:rgb(145, 25, 139); font-style:italic}");
         startContent.append(".disconnect {color:rgb(0, 0, 153); font-style:italic}");
         startContent.append(".unknowncommand {color:rgb(219, 90, 39); font-style:italic}");
         startContent.append("</style>");
 
         startContent.append("</head><body id=\"body\">");
-        startContent.append("<p id=\"chatText\"></p>");
+        startContent.append("<div id=\"chatText\"></div>");
         startContent.append("</body></html>");
         
         viewPane.setText(startContent.toString());
         chatTextElement = htdoc.getElement("chatText");
+        groupUser = null;
         
     }
     
@@ -370,17 +391,48 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
         }
     }
     
-    private final Rectangle rect = new Rectangle(0, 0, 50, 50);
-    private void appendToChatText(String text) {
+    /**
+     * Adds a line that isn't a message to the end of the chat text and scrolls
+     * to it. The next message shows its name and time again.
+     *
+     * @param html The content of the line as HTML
+     */
+    private void appendToChatText(String html) {
+        groupUser = null;
+        appendToChatText(html, null, LocalDate.now());
+    }
+
+    /**
+     * Adds a line to the end of the chat text and scrolls to it. If the date
+     * changed since the last line, the new date is shown above it.
+     *
+     * @param html The content of the line as HTML
+     * @param style The style of the whole line, or null for none
+     * @param date The date of the line
+     */
+    private void appendToChatText(String html, String style, LocalDate date) {
+        String line = (style == null ? "<div>" : "<div class=\"" + style + "\">") + html + "</div>";
+        if (!date.equals(lastDate)) {
+            line = "<div class=\"date\">" + GuiUtil.escapeHtml(Util.formatDate(date)) + "</div>" + line;
+            lastDate = date;
+        }
         try {
-            htdoc.insertBeforeEnd(chatTextElement, text);
+            htdoc.insertBeforeEnd(chatTextElement, line);
         } catch (BadLocationException | IOException ex) {
             logger.log(Level.SEVERE, "Error inserting chat text", ex);
         }
 
-        // force view to scroll down
-        rect.y = viewPane.getBounds().height - 50;
-        viewPane.scrollRectToVisible(rect);
+        // Scroll down once the new line is part of the layout
+        SwingUtilities.invokeLater(() ->
+                viewPane.scrollRectToVisible(new Rectangle(0, viewPane.getHeight() - 1, 1, 1)));
+    }
+
+    private static String formatTime() {
+        return formatTime(LocalDateTime.now(), "time");
+    }
+
+    private static String formatTime(LocalDateTime time, String style) {
+        return "<span class=\"" + style + "\">" + Util.formatTime(time) + "</span>";
     }
 
     public String getPaneTitle() {
@@ -438,19 +490,19 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
             public void run() {
                 if (joined) {
                     if (GuiUtil.addSorted(participantListModel, user.getName())) {
-                        String message = "<span class=\"joinpart\">" + 
-                                Util.getTimestamp() + " " + GuiUtil.escapeHtml(user.toString()) +
+                        String message = formatTime() + " <span class=\"joinpart\">" + 
+                                GuiUtil.escapeHtml(user.toString()) +
                                 messages.getString("ChatPane.msg.HasJoinedTheChannel") +
-                                "</span><br>";
+                                "</span>";
                         appendToChatText(message);
                     }
                 } else {
                     participantListModel.removeElement(user.getName());
 
-                    String message = "<span class=\"joinpart\">" + 
-                            Util.getTimestamp() + " " + GuiUtil.escapeHtml(user.toString()) +
+                    String message = formatTime() + " <span class=\"joinpart\">" + 
+                            GuiUtil.escapeHtml(user.toString()) +
                             messages.getString("ChatPane.msg.HasLeftTheChannel") +
-                            "</span><br>";
+                            "</span>";
                     appendToChatText(message);
                 }
             }
@@ -471,14 +523,58 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
                 if (participantListModel.contains(user.getName())) {
                     participantListModel.removeElement(user.getName());
 
-                    String message = "<span class=\"disconnect\">" + 
-                            Util.getTimestamp() + " " + GuiUtil.escapeHtml(user.toString()) +
+                    String message = formatTime() + " <span class=\"disconnect\">" + 
+                            GuiUtil.escapeHtml(user.toString()) +
                             messages.getString("ChatPane.msg.HasDisconnectedFromTheServer") +
-                            "</span><br>";
+                            "</span>";
                     appendToChatText(message);
                 }
             }
         });
+    }
+
+    /**
+     * Shows a message from a user. Actions are on a single line. Other messages
+     * are below the name and time, which are only shown once for messages that
+     * follow each other. Call this on the EDT.
+     *
+     * @param user Name of the user that sent the message
+     * @param action True if the message is an action
+     * @param message The message as plain text
+     * @param own True if this user sent the message
+     * @param time The time of the message
+     */
+    void showMessage(String user, boolean action, String message, boolean own, LocalDateTime time) {
+        String style = own ? OWN_MESSAGE_STYLE : MESSAGE_STYLE;
+        String color = " style=\"color:" + GuiUtil.toHtmlColor(GuiUtil.getUserColor(user)) + "\">";
+        String name = GuiUtil.escapeHtml(user);
+        String html;
+        if (action) {
+            html = formatTime(time, "time") + " <span class=\"boldaction\"" + color + name + " </span>"
+                    + "<span class=\"action\">" + GuiUtil.escapeHtml(message) + "</span>";
+            groupUser = null;
+        } else {
+            html = "<div>" + convertLinks(message) + "</div>";
+            if (!isInGroup(user, style, time)) {
+                html = "<div class=\"header\"><span class=\"bold\"" + color + name + "</span> "
+                        + formatTime(time, "headertime") + "</div>" + html;
+                groupUser = user;
+                groupStyle = style;
+                groupTime = time;
+            }
+        }
+        appendToChatText(html, style, time.toLocalDate());
+    }
+
+    private boolean isInGroup(String user, String style, LocalDateTime time) {
+        boolean inGroup = false;
+        if (user.equals(groupUser) && style.equals(groupStyle)
+                && time.toLocalDate().equals(groupTime.toLocalDate())) {
+            Duration age = Duration.between(groupTime, time);
+            // It is negative if the clock was set back
+            inGroup = !age.isNegative() && age.compareTo(GROUP_DURATION) < 0;
+        }
+        return inGroup;
     }
 
     /**
@@ -496,18 +592,7 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
 
             @Override
             public void run() {
-                if (action) {
-                    String text = "<span class=\"boldaction\">" + 
-                            Util.getTimestamp() + " " + GuiUtil.escapeHtml(user) + ": </span>" + 
-                            "<span class=\"action\">" + GuiUtil.escapeHtml(message) + 
-                            "</span><br>";
-
-                    appendToChatText(text);
-                } else {
-                    String text = "<b>" + Util.getTimestamp() + " " + GuiUtil.escapeHtml(user) + 
-                            ": </b>" + convertLinks(message) + "<br>";
-                    appendToChatText(text);
-                }
+                showMessage(user, action, message, false, LocalDateTime.now());
             }
         });
     }
@@ -523,21 +608,12 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
             @Override
             public void run() {
 
-                if (style == null) {
-                    // no style applied
-                    String text = "<span class=\"bold\">" + 
-                            Util.getTimestamp() + ": </span>" + GuiUtil.escapeHtml(message) + "<br>";
-                    appendToChatText(text);
-                } else if (style.equals("disconnect")) {
-                    String text =  "<span class=\"disconnect\">" + 
-                            Util.getTimestamp() + ": " + GuiUtil.escapeHtml(message) + "</span>" + "<br>";
-                    appendToChatText(text);
-                } else {
-                    // show something even if we don't recognize the style
-                    String text = "<span class=\"bold\">" + 
-                            Util.getTimestamp() + ": </span>" + GuiUtil.escapeHtml(message) + "<br>";
-                    appendToChatText(text);
+                // show something even if we don't recognize the style
+                String text = GuiUtil.escapeHtml(message);
+                if ("disconnect".equals(style)) {
+                    text = "<span class=\"disconnect\">" + text + "</span>";
                 }
+                appendToChatText(formatTime() + " " + text);
             }
         });
     }
@@ -636,19 +712,7 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
     }
 
     private void showAndSend(boolean action, String message) {
-        // Display message
-        String insertText;
-        if (action) {
-            insertText = "<span class=\"boldaction\">"
-                    + Util.getTimestamp() + " " + GuiUtil.escapeHtml(myUserName)
-                    + ": </span>" + "<span class=\"action\">"
-                    + GuiUtil.escapeHtml(message) + "</span><br>";
-        } else {
-            insertText = "<b>" + Util.getTimestamp() + " "
-                    + GuiUtil.escapeHtml(myUserName) + ": </b>" + convertLinks(message)
-                    + "<br>";
-        }
-        appendToChatText(insertText);
+        showMessage(myUserName, action, message, true, LocalDateTime.now());
 
         sendMessage(action, message);
     }
@@ -675,12 +739,11 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
             resetViewPane();
         } else {
             StringBuilder sb = new StringBuilder();
+            sb.append(formatTime());
             sb.append("<span class=\"unknowncommand\">");
-            sb.append(Util.getTimestamp());
             sb.append(messages.getString("ChatPane.msg.UnknownCommand"));
             sb.append(GuiUtil.escapeHtml(command.split(" ")[0]));
             sb.append("</span>");
-            sb.append("<br>");
 
             appendToChatText(sb.toString());
 
