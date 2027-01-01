@@ -26,7 +26,6 @@
     "src/shared/**/*",
     "src/core/**/*",
     "src/proto-gen/**/*",
-    "scripts/**/*",
-    "src/web/crypto/**/*"
+    "scripts/**/*"
   ]
 }

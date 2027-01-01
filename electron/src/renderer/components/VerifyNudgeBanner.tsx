@@ -1,10 +1,10 @@
 export function VerifyNudgeBanner({
   userName,
-  onViewFingerprint,
+  onViewKey,
   onDismiss
 }: {
   userName: string
-  onViewFingerprint: () => void
+  onViewKey: () => void
   onDismiss: () => void
 }) {
   return (
@@ -21,12 +21,12 @@ export function VerifyNudgeBanner({
       }}
     >
       <span>
-        🔒 This conversation with {userName} is end-to-end encrypted. Verify their safety number
-        so you know the server isn't in the middle.
+        🔒 This conversation with {userName} is end-to-end encrypted. Compare keys
+        once to be sure that the server isn't in the middle.
       </span>
       <div style={{ display: 'flex', gap: 8, marginLeft: 'auto', flexShrink: 0 }}>
         <button
-          onClick={onViewFingerprint}
+          onClick={onViewKey}
           style={{
             background: 'none',
             border: '1px solid var(--accent)',
@@ -36,7 +36,7 @@ export function VerifyNudgeBanner({
             fontSize: 11
           }}
         >
-          Verify
+          Check key
         </button>
         <button
           onClick={onDismiss}

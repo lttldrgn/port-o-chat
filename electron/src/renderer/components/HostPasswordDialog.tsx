@@ -29,7 +29,8 @@ export function HostPasswordDialog({ onClose }: { onClose: () => void }) {
     <Modal title="Server password" onClose={onClose}>
       <p style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.5, marginTop: 0 }}>
         Changing this only affects new people trying to join from now on — anyone already
-        connected stays connected.
+        connected stays connected. The Java version of Port-O-Chat can't join while there is a
+        password.
       </p>
       <div className={authStyles.field}>
         <label className={authStyles.label} htmlFor="host-password">

@@ -2,16 +2,14 @@
 
 A small LAN chat client and server, ported from the original Java/Swing
 [port-o-chat](../README.md) to a single Electron app — plus a browser-based
-client that joins the exact same server — with opt-in end-to-end encryption
-for channels and direct messages that the person running the server cannot
-break, on both clients.
+client that joins the exact same server — with end-to-end encryption that
+the person running the server cannot break.
 
-The **server** is wire-compatible with the original Java client for
-everything except transport encryption. The **Electron client** itself
-speaks WebSocket, not raw TCP, so it can no longer JOIN a server hosted by
-a standalone, unmodified Java app — a deliberate tradeoff, since a server
-hosted *by this app* is unaffected either way. See
-[docs/PORTING-NOTES.md](docs/PORTING-NOTES.md).
+It works together with the **Java app** on `master`: both kinds of clients
+can join servers of both apps, and chat in the same encrypted channels. Only
+the browser client is limited to servers of this app. Versions from before
+the Java app's protocol version 2 can't connect, including older versions of
+this app. Everybody has to update at the same time.
 
 ## Requirements
 
@@ -53,6 +51,7 @@ npm run dev:web      # hot-reloading dev server for the browser client alone
 ```bash
 npm test          # unit + integration tests (real TCP/WebSocket sockets, no GUI needed)
 npm run typecheck
+npm run test:java-interop -- <folder>   # against the real Java app, see scripts/java-interop/run.ts
 ```
 
 ## Hosting
@@ -67,33 +66,32 @@ the same app window.
 your network should use to join. Port-O-Chat does **not** implement NAT
 traversal, relaying, or any form of tunneling — reaching your server from
 outside your local network requires manually forwarding the chosen port on
-your router, and doing so exposes an unauthenticated, unencrypted-by-default
-(unless you use E2E channels) chat server to the internet. If you don't
+your router, and doing so exposes a chat server without accounts to the
+internet. If you don't
 know whether you need this, you probably don't want it.
 
 If the chosen port is already in use, hosting fails with a clear error
 rather than crashing — pick a different port and try again.
+
+You can set a password for joining. The Java app doesn't support that, so its
+users can't join then. They see a message about different versions.
 
 The same port also serves the browser client — see "Browser client" below.
 
 ## Joining
 
 Pick **Join**, enter a nickname, the host's address (an IP or hostname) and
-port, and connect. This works against a server hosted by another instance
-of this app (desktop or browser) — **not** against a standalone, unmodified
-Java server, since this app's client speaks WebSocket and the Java app only
-ever speaks raw TCP. A server hosted *by this app* still accepts old Java
-clients just fine; only this app's own client lost that ability, not the
-server.
+port, and connect. The server can be hosted by this app or by the Java app.
+Servers of the Java app have no topics and no password.
 
 ## Browser client
 
 Hosting also serves a browser-based client on the same port — anyone on
 your LAN can open `http://<the-address-shown-when-hosting>:<port>/` in a
 regular browser tab and join, no install required. It's the same UI, the
-same protocol, and the same end-to-end encryption as the desktop app (see
-[docs/CRYPTO.md](docs/CRYPTO.md) for why it uses a different crypto
-library under the hood to make that work without HTTPS). The one thing a
+same protocol, and the same end-to-end encryption as the desktop app. But it
+is less private, because the page itself comes from the server over plain
+HTTP (see [docs/CRYPTO.md](docs/CRYPTO.md)). The one thing a
 browser tab can never do is **host** — that's not a missing feature, a web
 page can't bind a listening socket for others to connect to, so the
 browser build only ever offers Join.
@@ -106,40 +104,35 @@ instead of an error.
 
 ## Encryption
 
-Channels can optionally be created as end-to-end encrypted (a checkbox when
-creating a channel); the flag can't be changed after creation. Direct
-messages are automatically end-to-end encrypted whenever the other person's
-client also supports it (shown as a 🔒 next to their name), and fall back
-to plaintext for old Java clients.
+All messages in channels and direct conversations are end-to-end encrypted
+with MLS, a standard for encrypted group chat. The library for it, `ts-mls`,
+has not been audited.
 
-**Encryption is only as trustworthy as the safety number you verify.**
-Click the 🔑 icon next to your own name or any other user's to see their
-safety number, and compare it with them over a channel you actually trust
-(in person, a phone call) — this is the only way to be sure the server
-isn't quietly substituting keys. If a known contact's key changes
-mid-session, you'll see a warning banner and outgoing messages to them are
-held until you re-verify.
+**Compare keys to be sure that nobody is in between.** Click the 🔑 icon to
+see your own key, or a member of a channel to see theirs, and compare them
+over a channel you trust (in person, a phone call). If somebody has another
+key than before, you see a warning, and no messages are exchanged with them
+until you accept the new key. That happens when they use another computer or
+browser, but also if somebody else took their name.
 
 Full details, including exactly what this does and does not protect against,
 are in [docs/CRYPTO.md](docs/CRYPTO.md).
 
 ## No-persistence guarantee
 
-**Nothing about your conversations is ever written to disk, logged, or
-cached** — no database, no local storage, no log files, no crash dumps
-containing message content or key material. All chat state (messages,
-channel membership, encryption keys) lives only in memory and disappears
-the moment the app closes.
+**Your messages are never written to disk, logged, or cached.** They are only
+in memory and disappear the moment the app closes.
 
-The only things this app ever saves between launches are non-content
-preferences: window size, your last-used nickname, and the last host/port
-you connected to. That's it — you can verify this yourself by opening
-`config.json` inside the app's Electron `userData` folder after a chat
-session (in dev mode, that's `%APPDATA%/port-o-chat-electron/config.json`
-on Windows — the exact folder name matches whatever `app.getName()`
-resolves to, which differs slightly for a packaged build; run the app and
-check `app.getPath('userData')` if you want the precise path). It will only
-ever contain those four fields.
+The app only saves this between launches, in its `userData` folder (in dev
+mode, `%APPDATA%/port-o-chat-electron` on Windows):
+
+- `config.json`: window size, your last nickname, and the last host and port
+- `keys`: your encryption keys, and the keys of the users you chatted with.
+  They contain the names of those users and the servers' addresses. Delete
+  the folder to start over, but others will then get a warning about your
+  new key.
+
+The browser client keeps the nickname and the keys in `localStorage`.
 
 ## Verifying this build yourself
 
@@ -156,15 +149,10 @@ it can't cover is the actual UI. To check that by hand:
 4. Open `http://127.0.0.1:<port>/` in an actual browser tab as a third
    participant — confirm the Launch screen offers Join only (no Host), and
    that it joins correctly alongside the two desktop windows.
-5. Create a plaintext channel and an E2E channel side by side; send
-   messages in both from all three participants and confirm they show up
-   correctly everywhere, with the E2E channel showing the 🔒 badge —
-   including from the browser tab, which uses a different crypto library
-   under the hood (see CRYPTO.md) to produce compatible ciphertext.
-6. Have the browser tab join the E2E channel, then leave it — the
-   remaining members should show a rotation happened (their encryption
-   badge/key state updates) and messages sent afterward should still
-   decrypt correctly for whoever's left.
+5. Create a channel, send messages from all three participants, and confirm
+   that they show up everywhere, with the 🔒 badge.
+6. Have the browser tab leave the channel. Messages sent afterward should
+   still work for whoever's left.
 7. Kill the **hosting** window's process (or just close it) and confirm the
    other window(s)/tab show a clean "disconnected" state rather than
    hanging or crashing.
@@ -173,13 +161,12 @@ it can't cover is the actual UI. To check that by hand:
 
 Accounts/registration, message history or replay on join, file transfer,
 voice/video, mobile builds, NAT traversal/relaying, TLS/`wss://`,
-auto-reconnect, per-message forward secrecy (Double Ratchet), and joining
-a different server than the one that served the browser client's page are
+and joining a different server than the one that served the browser client's page are
 all explicit non-goals — see
 [docs/PORTING-NOTES.md](docs/PORTING-NOTES.md) for the full reasoning.
 
 ## Documentation
 
-- [docs/PROTOCOL.md](docs/PROTOCOL.md) — every message type, field, and the wire framing
-- [docs/CRYPTO.md](docs/CRYPTO.md) — key lifecycle, handshakes, rotation, threat model and limitations
+- [docs/PROTOCOL.md](docs/PROTOCOL.md) — framing, connecting, and this app's extensions
+- [docs/CRYPTO.md](docs/CRYPTO.md) — encryption, stored keys, and what they don't protect from
 - [docs/PORTING-NOTES.md](docs/PORTING-NOTES.md) — what mapped cleanly from the Java app, what changed, what was dropped

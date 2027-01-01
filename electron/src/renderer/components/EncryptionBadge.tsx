@@ -1,21 +1,29 @@
+import type { EncryptionStatus } from '@shared/protocolTypes'
 import styles from './EncryptionBadge.module.css'
 
-export type EncryptionStatus = 'plain' | 'encrypted' | 'pending' | 'warning'
-
 const LABELS: Record<EncryptionStatus, string> = {
-  plain: 'Not encrypted',
+  waiting: '⏳ Setting up encryption…',
   encrypted: '🔒 Encrypted',
-  pending: '⏳ Establishing encryption…',
-  warning: '⚠ Key unverified'
+  blocked: "⚠ Can't send"
+}
+
+const TITLES: Record<EncryptionStatus, string> = {
+  waiting: 'Messages are sent once the encryption is ready',
+  encrypted: 'Only the members of this conversation can read its messages',
+  blocked: "This conversation can't be encrypted right now, so no messages can be sent"
 }
 
 const CLASS: Record<EncryptionStatus, string> = {
-  plain: styles.plain,
-  encrypted: styles.encrypted,
-  pending: styles.pending,
-  warning: styles.warning
+  waiting: styles.pending!,
+  encrypted: styles.encrypted!,
+  blocked: styles.warning!
 }
 
-export function EncryptionBadge({ status }: { status: EncryptionStatus }) {
-  return <span className={`${styles.badge} ${CLASS[status]}`}>{LABELS[status]}</span>
+/** @param status Undefined for a direct conversation that has no messages yet */
+export function EncryptionBadge({ status }: { status: EncryptionStatus | undefined }) {
+  return status ? (
+    <span className={`${styles.badge} ${CLASS[status]}`} title={TITLES[status]}>
+      {LABELS[status]}
+    </span>
+  ) : null
 }

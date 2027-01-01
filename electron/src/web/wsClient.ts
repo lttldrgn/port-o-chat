@@ -9,7 +9,7 @@ type Listener = (...args: unknown[]) => void
 /**
  * ChatTransport implementation for the browser build, over the native
  * WebSocket global — no `ws` package needed here, real browsers have this
- * built in (unlike Electron's bundled Node, see main/net/wsClient.ts).
+ * built in.
  * Connects to HostServer's WS_PATH endpoint on the same host:port the page
  * itself was served from (or wherever the Join screen points it at).
  */
@@ -61,7 +61,7 @@ export class BrowserWsClient implements ChatTransport {
       for (const frame of frames) {
         try {
           const message = decodeFrame(frame)
-          this.emit('message', message)
+          if (message) this.emit('message', message)
         } catch (err) {
           this.disconnectDueToError(err as Error)
           return

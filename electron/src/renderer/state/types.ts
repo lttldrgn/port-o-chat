@@ -1,7 +1,7 @@
 import type {
   ChannelDto,
   ChatMessageDto,
-  PeerKeyChangedEvent,
+  EncryptionStatus,
   UserDto
 } from '@shared/protocolTypes'
 
@@ -63,10 +63,8 @@ export interface AppState {
   /**
    * userId -> true for a stale id superseded by the same person
    * reconnecting under a new one. Kept out of the DM list (see Sidebar)
-   * but the `users` record itself is deliberately never deleted for
-   * these — old chat messages are still keyed by the original sender id
-   * forever, and MessageList resolves a sender's display name from
-   * `users` live at render time, not from anything stored per-message.
+   * but not deleted from `users`, which names the title of a direct
+   * conversation that is still open under the old id.
    */
   hiddenUserIds: Record<string, true>
   channels: Record<string, ChannelDto>
@@ -74,10 +72,11 @@ export interface AppState {
   openConversations: ConversationRef[]
   activeConversation: ConversationRef | null
   messages: Record<string, ChatMessageDto[]>
-  peerKeyWarnings: Record<string, PeerKeyChangedEvent>
-  channelKeyEpochs: Record<string, number>
+  /** conversationKey -> how well it is protected. Absent for a direct conversation without messages so far. */
+  encryptionStatuses: Record<string, EncryptionStatus>
+  /** Names of users that now have another key than the trusted one. */
+  usersWithChangedKeys: string[]
   nameError: string | null
-  passwordError: string | null
   generalError: string | null
   /** conversationKey -> count of messages received while not being actively viewed. */
   unreadCounts: Record<string, number>
@@ -110,10 +109,9 @@ export const initialState: AppState = {
   openConversations: [],
   activeConversation: null,
   messages: {},
-  peerKeyWarnings: {},
-  channelKeyEpochs: {},
+  encryptionStatuses: {},
+  usersWithChangedKeys: [],
   nameError: null,
-  passwordError: null,
   generalError: null,
   unreadCounts: {},
   firstUnreadMessageId: {},

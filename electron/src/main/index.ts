@@ -1,7 +1,6 @@
 import { join } from 'node:path'
 import { app, BrowserWindow, shell } from 'electron'
 import { loadConfig, saveConfigPatch } from './config/settings'
-import { destroyIdentity } from './crypto/identity'
 import { registerIpcHandlers, SessionController } from './ipc/handlers'
 
 let mainWindow: BrowserWindow | null = null
@@ -85,8 +84,6 @@ app.on('window-all-closed', () => {
 })
 
 app.on('before-quit', () => {
-  // Zero-persistence guarantee: tear down the server/session and drop the
-  // in-memory identity keys before exit. Nothing here touches disk.
+  // Chat content and group keys are only ever in memory, so they are gone now
   controller.shutdown()
-  destroyIdentity()
 })

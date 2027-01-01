@@ -4,13 +4,13 @@ import styles from './MemberList.module.css'
 
 export function MemberList({
   members,
-  peerKeyWarnings,
-  onOpenFingerprint,
+  usersWithChangedKeys,
+  onOpenKey,
   embedded = false
 }: {
   members: UserDto[]
-  peerKeyWarnings: Record<string, unknown>
-  onOpenFingerprint: (userId: string) => void
+  usersWithChangedKeys: string[]
+  onOpenKey: (userName: string) => void
   /** True when rendered inside another dialog that already has its own title (see the mobile/tablet members overlay in ChatScreen) — skips this component's own header line. */
   embedded?: boolean
 }) {
@@ -21,18 +21,16 @@ export function MemberList({
         <button
           key={member.id}
           className={styles.member}
-          onClick={() => onOpenFingerprint(member.id)}
-          title="View safety number"
+          onClick={() => onOpenKey(member.name)}
+          title="View encryption key"
         >
           <span className={styles.avatar} style={{ background: avatarColorForUserId(member.id) }}>
             {initials(member.name)}
           </span>
           <span className={styles.name}>{member.name}</span>
-          {peerKeyWarnings[member.id] ? (
-            <span title="Key changed — unverified">⚠</span>
-          ) : member.e2eCapable ? (
-            <span title="E2E capable">🔒</span>
-          ) : null}
+          {usersWithChangedKeys.includes(member.name) && (
+            <span title="This user's encryption key has changed">⚠</span>
+          )}
         </button>
       ))}
     </aside>

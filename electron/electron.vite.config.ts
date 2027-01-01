@@ -4,7 +4,13 @@ import react from '@vitejs/plugin-react'
 
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin()],
+    // These are only published as ES modules, which the bundled CommonJS code
+    // can't load in Electron's Node version. So they have to be bundled too.
+    plugins: [
+      externalizeDepsPlugin({
+        exclude: ['ts-mls', '@noble/ciphers', '@noble/curves', '@noble/hashes']
+      })
+    ],
     resolve: {
       alias: {
         '@shared': resolve('src/shared'),

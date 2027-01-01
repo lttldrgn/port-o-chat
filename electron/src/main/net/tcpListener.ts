@@ -3,8 +3,8 @@ import type { ChatCore } from '../server/chatCore'
 import { attachFramedPeer, type FramedTransport } from './framedPeer'
 
 /**
- * Accepts a raw-TCP connection (the legacy Java-compatible wire format —
- * old Java clients, and this app's own server-side test tooling) and feeds
+ * Accepts a raw-TCP connection (clients of the Java app, and this
+ * app's own desktop client) and feeds
  * it into the shared ChatCore. Moved out of what used to be
  * TcpChatServer.handleSocket, now just the transport-specific wrapping
  * around the shared attachFramedPeer glue.
@@ -18,6 +18,7 @@ export function handleTcpSocket(core: ChatCore, socket: net.Socket): void {
       return socket.destroyed
     },
     write: (bytes) => socket.write(bytes),
+    end: () => socket.end(),
     destroy: () => socket.destroy()
   }
 

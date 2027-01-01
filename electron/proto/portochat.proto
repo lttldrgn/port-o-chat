@@ -4,13 +4,11 @@ package portochat;
 
 option java_package = "com.lttldrgn.portochat.proto";
 
-// This schema is a superset of the original Java port-o-chat protocol
-// (src/main/proto/portochat.proto). Every field below that existed in the
-// original keeps its exact original field number and type so this app stays
-// wire-compatible with unmodified Java clients/servers. All additions below
-// use fresh field numbers and are marked "New:" — proto3 unknown-field
-// skipping means old Java peers silently ignore them instead of breaking.
-// See docs/PROTOCOL.md for the full explanation of each addition.
+// This is the schema of the Java app (src/main/proto/portochat.proto on
+// master) plus a few extensions, which are marked "Extension:". They all use
+// numbers from 100 up, so they can't collide with what the Java app adds
+// later, and a Java peer ignores them. Only send an extension that needs an
+// answer to a peer that announced support in its Hello.
 
 message StringData {
     string value = 1;
@@ -23,12 +21,10 @@ message StringList {
 message UserData {
     string id = 1;
     string name = 2;
-    string host = 3;
-    // New: raw 32-byte X25519 identity public key. Presence indicates the
-    // user's client is E2E-capable.
-    bytes e2eIdentityKey = 4;
+    // Was the user's host, which other clients must not see
+    reserved 3;
+    reserved "host";
 }
-
 message PortoChatMessage {
     string originatorId = 1;
     oneof ApplicationMessage {
@@ -41,52 +37,142 @@ message PortoChatMessage {
         Request request = 8;
         Response response = 9;
         UserList userList = 10;
-        // New: keyshare delivery for E2E channels (wrapped symmetric key).
-        KeyShare keyShare = 11;
-        // New: sets/announces a channel's topic. Sent by a client (only the
-        // channel's creator is authorized; the server enforces this) and
-        // echoed back by the server to everyone as the new-topic broadcast.
-        ChannelTopic channelTopic = 12;
+        Hello hello = 11;
+        KeyPackageUpload keyPackageUpload = 12;
+        KeyPackageRequest keyPackageRequest = 13;
+        OpenDirectGroup openDirectGroup = 14;
+        CreateGroup createGroup = 15;
+        MembershipRequest membershipRequest = 16;
+        GroupCommit groupCommit = 17;
+        CommitResult commitResult = 18;
+        GroupWelcome groupWelcome = 19;
+        RejoinGroup rejoinGroup = 20;
+        // Extension: sets (client to server, only the channel's creator) or
+        // announces (server to everyone) a channel's topic
+        ChannelTopic channelTopic = 100;
     }
+}
+
+// First message in both directions. The server answers a client's Hello with
+// its own, or with an IncompatibleVersion error.
+message Hello {
+    uint32 protocolVersion = 1;
+    // Extension: version of the extensions the sender supports, 0 if none
+    uint32 extensions = 100;
 }
 
 message ChatMessage {
     string senderId = 1;
     string destinationId = 2;
     bool isChannel = 3;
-    string message = 4;
-    bool isAction = 5;
-    // New: E2E envelope. When set, `message` above is left empty and the
-    // plaintext lives only at the endpoints. AES-256-GCM ciphertext.
-    bytes e2eCiphertext = 6;
-    // New: 12-byte AEAD nonce, unique per message, never reused under the
-    // same key.
-    bytes e2eNonce = 7;
-    // New: reserved for a future forward-secrecy upgrade (per-message
-    // ephemeral key). Unused/empty in this version — see CRYPTO.md.
-    bytes e2eSenderEphemeralKey = 8;
-    // New: which channel-key epoch this message was encrypted under, so a
-    // recipient who has already rotated past it can show a clear
-    // "undecryptable" placeholder instead of failing silently.
-    uint32 e2eKeyEpoch = 9;
+    // Were the plain text and isAction, which the server must not see
+    reserved 4, 5;
+    bytes groupId = 6;
+    // A ChatContent encrypted for the members of the group
+    bytes encryptedContent = 7;
+}
+
+// The part of a chat message that only the group members can read
+message ChatContent {
+    string text = 1;
+    bool isAction = 2;
+}
+
+// End-to-end encryption (MLS, RFC 9420). Every channel and every direct
+// conversation is a group. The server picks the group ids and decides the order
+// of commits, but can't read the MLS data it passes on.
+
+// Client to server: single use key packages for adding this client to groups
+message KeyPackageUpload {
+    repeated bytes keyPackages = 1;
+}
+
+// Server to client: the server is running out of this client's key packages
+message KeyPackageRequest {
+    uint32 count = 1;
+}
+
+// Client to server: start an encrypted conversation with a user
+message OpenDirectGroup {
+    string userId = 1;
+}
+
+// What a group is used for
+message GroupTarget {
+    oneof Target {
+        string channel = 1;
+        string userId = 2; // the other user in a direct conversation
+    }
+}
+
+// Client to server: this client can't follow the group any more, for example
+// because a commit failed. The server has it removed and added again.
+message RejoinGroup {
+    bytes groupId = 1;
+}
+
+// Server to client: create the group as its first member. Replaces any earlier
+// group for the same target, like GroupWelcome does.
+message CreateGroup {
+    bytes groupId = 1;
+    GroupTarget target = 2;
+}
+
+// Server to a group member: make a commit that adds or removes a user. Replaces
+// any earlier request for the group that hasn't been answered by a CommitResult.
+message MembershipRequest {
+    bytes groupId = 1;
+    uint64 requestId = 4;
+    oneof Change {
+        MemberAdd add = 2;
+        MemberRemove remove = 3;
+    }
+}
+message MemberAdd {
+    string userName = 1;
+    bytes keyPackage = 2;
+}
+message MemberRemove {
+    string userName = 1;
+}
+
+// Client to server, which passes it on to the other members. The welcome is
+// only set towards the server.
+message GroupCommit {
+    bytes groupId = 1;
+    uint64 epoch = 2; // the epoch the commit was made in
+    bytes commit = 3;
+    bytes welcome = 4;
+    uint64 requestId = 5; // only set towards the server
+}
+
+// Server to the client that made a commit
+message CommitResult {
+    bytes groupId = 1;
+    uint64 epoch = 2; // the epoch the commit was made in
+    bool accepted = 3;
+    uint64 requestId = 4;
+}
+
+// Server to a client that was added to a group
+message GroupWelcome {
+    bytes groupId = 1;
+    GroupTarget target = 2;
+    bytes welcome = 3;
 }
 
 message ErrorMessage {
     enum ErrorType {
         UserNameInUse = 0;
         ChannelDoesNotExist = 1;
-        // New: returned when a client without an E2E identity key (e.g. an
-        // unmodified Java client) tries to join a channel that was created
-        // as end-to-end encrypted.
-        E2EChannelRequiresSupport = 2;
-        // New: returned when a client tries an action reserved for a
-        // channel's creator (currently: setting the topic) and isn't one.
-        NotAuthorized = 3;
-        // New: returned when a server has a join password set and the
-        // client's SetJoinPassword attempt didn't match (or none was ever
-        // sent). SetUserName is refused with this same error until a
-        // matching password is submitted.
-        IncorrectPassword = 4;
+        IncompatibleVersion = 2;
+        InvalidUserName = 3;
+        InvalidChannelName = 4;
+        // Extension: the action is reserved for the channel's creator
+        NotAuthorized = 100;
+        // Extension: answer to SetJoinPassword, or to SetUserName without a
+        // password that was accepted
+        IncorrectPassword = 101;
     }
     ErrorType errorType = 1;
     string additionalMessage = 2;
@@ -101,15 +187,9 @@ message Request {
         SetUserName = 4;
         SetUserPublicKey = 5;
         UserList = 6;
-        // New: client announces its E2E identity public key to the server
-        // for distribution to other users. Distinct from the legacy
-        // SetUserPublicKey (RSA, transport-only) above.
-        SetE2EPublicKey = 7;
-        // New: client's attempt at the server's join password (empty string
-        // if it doesn't have one to offer). Sent before SetUserName; the
-        // server refuses SetUserName with IncorrectPassword until this
-        // matches (or the server has no password set at all).
-        SetJoinPassword = 8;
+        // Extension: the password for joining the server, empty if none. Sent
+        // before SetUserName.
+        SetJoinPassword = 100;
     }
     string requestId = 1;
     RequestType requestType = 2;
@@ -117,10 +197,6 @@ message Request {
         StringData stringRequestData = 3;
         bytes byteData = 4;
     }
-    // New: only meaningful on a ChannelJoin request that creates a new
-    // channel. Declares the channel end-to-end encrypted. Immutable after
-    // creation.
-    bool e2eChannel = 5;
 }
 
 message Response {
@@ -140,15 +216,8 @@ message Notification {
         UserConnectionStatus userConnectionStatus = 5;
         UserDoesNotExist userDoesNotExist = 6;
         UserNameSet userNameSet = 7;
-        // New: informs channel members that the channel's symmetric key was
-        // rotated (a member departed) and a new epoch is in effect. Carries
-        // no key material itself — the actual key arrives via KeyShare.
-        KeyRotationNotice keyRotationNotice = 8;
-        // New: sent in direct reply to a SetJoinPassword request that
-        // matched (or the server has no password set). Carries no data —
-        // its presence alone tells the client it's safe to proceed to
-        // SetUserName.
-        PasswordAccepted passwordAccepted = 9;
+        // Extension: answer to SetJoinPassword
+        PasswordAccepted passwordAccepted = 100;
     }
 }
 
@@ -162,20 +231,16 @@ message ChannelPart {
 }
 message ChannelAdded {
     string channel = 1;
-    // New: true if this channel was created end-to-end encrypted.
-    bool e2eChannel = 2;
-    // New: id of the user who created this channel — the only user ever
-    // authorized to set its topic.
-    string creatorId = 3;
+    // Extension: id of the user that may set the topic
+    string creatorId = 100;
 }
 message ChannelRemoved {
     string channel = 1;
 }
 message ChannelList {
     StringList channels = 1;
-    // New: per-channel metadata (currently just the E2E flag) for channels
-    // in `channels` above. Old clients ignore this and only see names.
-    repeated ChannelMetadata channelMeta = 2;
+    // Extension
+    repeated ChannelMetadata channelMeta = 100;
 }
 message UserList {
     repeated UserData users = 1;
@@ -189,15 +254,11 @@ message UserConnectionStatus {
 
 message UserDoesNotExist {
     UserData user = 1;
-    // New: the id that was actually looked up and not found. The original
-    // Java server had a bug where `user` above was populated with the
-    // *sender's* own data instead of anything about the missing recipient;
-    // this app leaves `user` empty and reports the real id here instead.
-    string missingId = 2;
 }
 
 message UserNameSet {
     string name = 1;
+    string id = 2;
 }
 
 message Ping {
@@ -207,42 +268,18 @@ message Pong {
     int64 timestamp = 1;
 }
 
-// New messages below (E2E only, no equivalent in the original Java schema).
+// The messages below are extensions
 
-// Per-channel metadata companion to ChannelList.channels.
 message ChannelMetadata {
     string channel = 1;
-    bool e2eChannel = 2;
-    string creatorId = 3;
-    string topic = 4;
+    string creatorId = 2;
+    string topic = 3;
 }
 
-// Sets (client -> server, creator only) or announces (server -> everyone)
-// a channel's topic.
 message ChannelTopic {
     string channel = 1;
     string topic = 2;
 }
 
-// Delivers a channel's symmetric key, wrapped via ECDH+HKDF+AEAD to a single
-// recipient's X25519 public key. The server relays this opaquely and must
-// never be able to decode wrappedKey.
-message KeyShare {
-    string channel = 1;
-    string toUserId = 2;
-    string fromUserId = 3;
-    bytes wrappedKey = 4;
-    bytes nonce = 5;
-    // Reserved for a future forward-secrecy upgrade, unused in this version.
-    bytes senderEphemeralKey = 6;
-    uint32 keyEpoch = 7;
-}
-
-message KeyRotationNotice {
-    string channel = 1;
-    uint32 keyEpoch = 2;
-}
-
-// Empty payload — see Notification.passwordAccepted above.
 message PasswordAccepted {
 }

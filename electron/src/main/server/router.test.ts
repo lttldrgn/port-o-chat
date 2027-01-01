@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { portochat } from '@proto/portochat'
+import { MAX_CHANNEL_NAME_LENGTH, MAX_NICKNAME_LENGTH, PROTOCOL_VERSION } from '@shared/constants'
 import { ChannelRegistry } from './channelRegistry'
 import { ChatRouter } from './router'
+import { GroupManager } from './groupManager'
 import { FakePeer } from './testHelpers'
 import { UserRegistry } from './userRegistry'
 
@@ -20,31 +22,109 @@ describe('ChatRouter', () => {
   beforeEach(() => {
     users = new UserRegistry()
     channels = new ChannelRegistry()
-    router = new ChatRouter(users, channels)
+    router = new ChatRouter(users, channels, new GroupManager(() => {}))
   })
 
-  function connectAndName(name: string, e2eKey?: Buffer) {
+  /** @param extensions 0 for a client of the Java app */
+  function connect(extensions = 1) {
     const peer = new FakePeer()
     const user = router.handleConnect(peer, '127.0.0.1')
-    if (e2eKey) {
-      router.handleMessage(
-        peer,
-        msg({ request: { requestType: RequestType.SetE2EPublicKey, byteData: e2eKey } })
-      )
-    }
-    router.handleMessage(
-      peer,
-      msg({
-        request: { requestType: RequestType.SetUserName, stringRequestData: { value: name } }
-      })
-    )
+    router.handleMessage(peer, msg({ hello: { protocolVersion: PROTOCOL_VERSION, extensions } }))
     return { peer, user }
   }
 
+  function request(
+    peer: FakePeer,
+    requestType: portochat.Request.RequestType,
+    value = ''
+  ): portochat.IPortoChatMessage | undefined {
+    router.handleMessage(peer, msg({ request: { requestType, stringRequestData: { value } } }))
+    return peer.last()
+  }
+
+  function connectAndName(name: string) {
+    const connection = connect()
+    request(connection.peer, RequestType.SetUserName, name)
+    return connection
+  }
+
+  function join(peer: FakePeer, channel: string): void {
+    request(peer, RequestType.ChannelJoin, channel)
+  }
+
+  describe('protocol version', () => {
+    it('answers a Hello with its own version and extensions', () => {
+      const { peer } = connect()
+      expect(peer.sent).toEqual([{ hello: { protocolVersion: PROTOCOL_VERSION, extensions: 1 } }])
+    })
+
+    it('tells a client with another version, or none, and ignores what it sends', () => {
+      const first = [
+        msg({ hello: { protocolVersion: PROTOCOL_VERSION + 1 } }),
+        msg({ request: { requestType: RequestType.SetUserName, stringRequestData: { value: 'x' } } })
+      ]
+      for (const message of first) {
+        const peer = new FakePeer()
+        router.handleConnect(peer, '127.0.0.1')
+        router.handleMessage(peer, message)
+        expect(peer.last()?.errorMessage?.errorType).toBe(ErrorType.IncompatibleVersion)
+        expect(peer.closed).toBe(true)
+
+        router.handleMessage(peer, msg({ hello: { protocolVersion: PROTOCOL_VERSION } }))
+        request(peer, RequestType.SetUserName, 'x')
+        expect(peer.sent).toHaveLength(1)
+        expect(users.listNamed()).toHaveLength(0)
+      }
+    })
+  })
+
+  it('offers a connection key, and uses it once the client has accepted it', () => {
+    const { peer } = connect()
+    router.handleMessage(
+      peer,
+      msg({ request: { requestType: RequestType.SetUserPublicKey, byteData: Buffer.alloc(4) } })
+    )
+    expect(peer.offeredKeys).toBe(1)
+    expect(peer.encrypted).toBe(false)
+    router.handleMessage(
+      peer,
+      msg({ response: { responseType: portochat.Response.ResponseType.ServerKeyAccepted } })
+    )
+    expect(peer.encrypted).toBe(true)
+  })
+
+  it('ignores everything but requests for logging in without a name, and sends such clients nothing', () => {
+    const { peer } = connect()
+    const alice = connectAndName('alice')
+    join(alice.peer, '#general')
+    peer.take()
+    request(peer, RequestType.UserList)
+    request(peer, RequestType.ChannelList)
+    join(peer, '#general')
+    router.handleMessage(peer, msg({ openDirectGroup: { userId: alice.user.id } }))
+    expect(peer.sent).toEqual([])
+    expect(channels.getUsersInChannel('#general')).toEqual([alice.user.id])
+  })
+
+  it('enforces the same name limits as the Java app', () => {
+    const { peer } = connect()
+    for (const name of ['', 'x'.repeat(MAX_NICKNAME_LENGTH + 1)]) {
+      expect(request(peer, RequestType.SetUserName, name)?.errorMessage?.errorType).toBe(
+        ErrorType.InvalidUserName
+      )
+    }
+    const longest = 'x'.repeat(MAX_NICKNAME_LENGTH)
+    expect(request(peer, RequestType.SetUserName, longest)?.notification?.userNameSet?.name).toBe(longest)
+    for (const name of ['', '#'.repeat(MAX_CHANNEL_NAME_LENGTH + 1)]) {
+      expect(request(peer, RequestType.ChannelJoin, name)?.errorMessage?.errorType).toBe(
+        ErrorType.InvalidChannelName
+      )
+    }
+  })
+
   it('sets a username and broadcasts connection status to existing users', () => {
     const alice = connectAndName('alice')
-    const bobPeer = new FakePeer()
-    router.handleConnect(bobPeer, '127.0.0.1')
+    const { peer: bobPeer } = connect()
 
     alice.peer.sent.length = 0
     router.handleMessage(
@@ -58,9 +138,11 @@ describe('ChatRouter', () => {
     expect(statusMsg?.notification?.userConnectionStatus?.connected).toBe(true)
   })
 
-  it('propagates a rename to already-connected users too, not just the initial name-set (bug-fix regression)', () => {
+  it('tells others about a rename as if the user had reconnected, and about its channels again', () => {
     const alice = connectAndName('alice')
     const bob = connectAndName('bob')
+    join(alice.peer, '#general')
+    join(bob.peer, '#general')
     alice.peer.sent.length = 0
 
     router.handleMessage(
@@ -69,16 +151,18 @@ describe('ChatRouter', () => {
     )
 
     expect(bob.peer.last()?.notification?.userNameSet?.name).toBe('bobby')
-    const statusMsg = alice.peer.sent.find(
-      (m) => m.notification?.userConnectionStatus?.user?.id === bob.user.id
-    )
-    expect(statusMsg?.notification?.userConnectionStatus?.user?.name).toBe('bobby')
+    const statuses = alice.peer.sent.map((m) => m.notification?.userConnectionStatus)
+    expect(statuses[0]).toEqual({ user: { id: bob.user.id, name: 'bob' }, connected: false })
+    expect(statuses[1]).toEqual({ user: { id: bob.user.id, name: 'bobby' }, connected: true })
+    expect(alice.peer.sent[2]?.notification?.channelJoin).toEqual({
+      channel: '#general',
+      userId: bob.user.id
+    })
   })
 
   it('rejects a duplicate username with UserNameInUse and does not broadcast', () => {
     connectAndName('alice')
-    const bobPeer = new FakePeer()
-    router.handleConnect(bobPeer, '127.0.0.1')
+    const { peer: bobPeer } = connect()
 
     router.handleMessage(
       bobPeer,
@@ -109,7 +193,7 @@ describe('ChatRouter', () => {
     expect(channels.channelExists('#general')).toBe(true)
     const added = bob.peer.sent.find((m) => m.notification?.channelAdded)
     expect(added?.notification?.channelAdded?.channel).toBe('#general')
-    expect(added?.notification?.channelAdded?.e2eChannel).toBe(false)
+    expect(added?.notification?.channelAdded?.creatorId).toBe(alice.user.id)
   })
 
   it('notifies existing channel members (not the joiner) when a second user joins', () => {
@@ -170,171 +254,27 @@ describe('ChatRouter', () => {
     expect(part?.notification?.channelPart?.userId).toBe(alice.user.id)
   })
 
-  describe('E2E channel join refusal', () => {
-    it('refuses to create an E2E channel for a creator with no identity key', () => {
-      const alice = connectAndName('alice') // no e2e key
-      router.handleMessage(
-        alice.peer,
-        msg({
-          request: {
-            requestType: RequestType.ChannelJoin,
-            stringRequestData: { value: '#secret' },
-            e2eChannel: true
-          }
-        })
-      )
-
-      expect(alice.peer.last()?.errorMessage?.errorType).toBe(ErrorType.E2EChannelRequiresSupport)
-      expect(channels.channelExists('#secret')).toBe(false)
-    })
-
-    it('lets an E2E-capable creator make an E2E channel', () => {
-      const alice = connectAndName('alice', Buffer.alloc(32, 1))
-      router.handleMessage(
-        alice.peer,
-        msg({
-          request: {
-            requestType: RequestType.ChannelJoin,
-            stringRequestData: { value: '#secret' },
-            e2eChannel: true
-          }
-        })
-      )
-
-      expect(channels.get('#secret')?.e2e).toBe(true)
-    })
-
-    it('refuses a legacy/non-E2E-capable client joining an existing E2E channel', () => {
-      const alice = connectAndName('alice', Buffer.alloc(32, 1))
-      router.handleMessage(
-        alice.peer,
-        msg({
-          request: {
-            requestType: RequestType.ChannelJoin,
-            stringRequestData: { value: '#secret' },
-            e2eChannel: true
-          }
-        })
-      )
-      const legacyBob = connectAndName('bob') // no e2e key, e.g. an old Java client
-
-      router.handleMessage(
-        legacyBob.peer,
-        msg({ request: { requestType: RequestType.ChannelJoin, stringRequestData: { value: '#secret' } } })
-      )
-
-      expect(legacyBob.peer.last()?.errorMessage?.errorType).toBe(
-        ErrorType.E2EChannelRequiresSupport
-      )
-      expect(channels.isUserInChannel('#secret', legacyBob.user.id)).toBe(false)
-    })
-
-    it('keeps the E2E flag immutable: a join request cannot upgrade an existing plaintext channel', () => {
-      const alice = connectAndName('alice', Buffer.alloc(32, 1))
-      router.handleMessage(
-        alice.peer,
-        msg({ request: { requestType: RequestType.ChannelJoin, stringRequestData: { value: '#general' } } })
-      )
-      const bob = connectAndName('bob', Buffer.alloc(32, 2))
-
-      router.handleMessage(
-        bob.peer,
-        msg({
-          request: {
-            requestType: RequestType.ChannelJoin,
-            stringRequestData: { value: '#general' },
-            e2eChannel: true
-          }
-        })
-      )
-
-      expect(channels.get('#general')?.e2e).toBe(false)
-      expect(channels.isUserInChannel('#general', bob.user.id)).toBe(true)
-    })
+  it('reports the missing user for a direct message or conversation', () => {
+    const alice = connectAndName('alice')
+    const attempts = [
+      msg({ chatMessage: { destinationId: 'nobody', isChannel: false } }),
+      msg({ openDirectGroup: { userId: 'nobody' } })
+    ]
+    for (const attempt of attempts) {
+      alice.peer.take()
+      router.handleMessage(alice.peer, attempt)
+      expect(alice.peer.sent).toEqual([
+        { notification: { userDoesNotExist: { user: { id: 'nobody' } } } }
+      ])
+    }
   })
 
-  it('reports the actual missing recipient id on a DM to a nonexistent user (bug-fix regression)', () => {
+  it('reports a channel that does not exist', () => {
     const alice = connectAndName('alice')
-
-    router.handleMessage(
-      alice.peer,
-      msg({
-        chatMessage: {
-          senderId: alice.user.id,
-          destinationId: 'no-such-user-id',
-          isChannel: false,
-          message: 'hello?'
-        }
-      })
-    )
-
-    const notFound = alice.peer.last()
-    expect(notFound?.notification?.userDoesNotExist?.missingId).toBe('no-such-user-id')
-    // The original Java bug wrapped the *sender's own* data here instead.
-    expect(notFound?.notification?.userDoesNotExist?.user).toBeUndefined()
-  })
-
-  it('replies to a legacy SetUserPublicKey with an undecryptable SetServerSharedKey, never a UserList (bug-fix regression)', () => {
-    // The original Java bug fell through into an unsolicited UserList send.
-    // This server intentionally does reply now (see router.ts's
-    // handleLegacySetUserPublicKey) — but only to unblock the Java client's
-    // own sendUsername() call, never with a UserList, and never with key
-    // material that could actually decrypt (which would flip the Java
-    // client into sending flag=1 frames this server can't accept).
-    const alice = connectAndName('alice')
-    alice.peer.sent.length = 0
-
-    router.handleMessage(
-      alice.peer,
-      msg({ request: { requestType: RequestType.SetUserPublicKey, byteData: Buffer.alloc(4) } })
-    )
-
-    expect(alice.peer.sent).toHaveLength(1)
-    const reply = alice.peer.sent[0]
-    expect(reply?.request?.requestType).toBe(RequestType.SetServerSharedKey)
-    expect(reply?.userList).toBeUndefined()
-  })
-
-  it('overrides a spoofed senderId with the authenticated sender (hardening)', () => {
-    const alice = connectAndName('alice')
-    const bob = connectAndName('bob')
-
-    router.handleMessage(
-      alice.peer,
-      msg({
-        chatMessage: {
-          senderId: bob.user.id, // alice lying about being bob
-          destinationId: bob.user.id,
-          isChannel: false,
-          message: 'spoofed'
-        }
-      })
-    )
-
-    expect(bob.peer.last()?.chatMessage?.senderId).toBe(alice.user.id)
-  })
-
-  it('rejects a channel message from a user who is not a member (hardening)', () => {
-    const alice = connectAndName('alice')
-    const bob = connectAndName('bob')
-    router.handleMessage(
-      alice.peer,
-      msg({ request: { requestType: RequestType.ChannelJoin, stringRequestData: { value: '#general' } } })
-    )
-
-    router.handleMessage(
-      bob.peer,
-      msg({
-        chatMessage: {
-          senderId: bob.user.id,
-          destinationId: '#general',
-          isChannel: true,
-          message: 'not a member'
-        }
-      })
-    )
-
-    expect(bob.peer.last()?.errorMessage?.errorType).toBe(ErrorType.ChannelDoesNotExist)
+    router.handleMessage(alice.peer, msg({ chatMessage: { destinationId: '#nope', isChannel: true } }))
+    expect(alice.peer.last()?.errorMessage?.errorType).toBe(ErrorType.ChannelDoesNotExist)
+    request(alice.peer, RequestType.ChannelUserList, '#nope')
+    expect(alice.peer.last()?.errorMessage?.errorType).toBe(ErrorType.ChannelDoesNotExist)
   })
 
   it('cleans up channels and broadcasts disconnect status on handleDisconnect', () => {
@@ -354,63 +294,9 @@ describe('ChatRouter', () => {
     expect(status?.notification?.userConnectionStatus?.user?.name).toBe('alice')
   })
 
-  describe('E2E channel key rotation trigger', () => {
-    it('bumps the key epoch and notifies remaining members when a member parts', () => {
-      const alice = connectAndName('alice', Buffer.alloc(32, 1))
-      router.handleMessage(
-        alice.peer,
-        msg({
-          request: {
-            requestType: RequestType.ChannelJoin,
-            stringRequestData: { value: '#secret' },
-            e2eChannel: true
-          }
-        })
-      )
-      const bob = connectAndName('bob', Buffer.alloc(32, 2))
-      router.handleMessage(
-        bob.peer,
-        msg({ request: { requestType: RequestType.ChannelJoin, stringRequestData: { value: '#secret' } } })
-      )
-      const carol = connectAndName('carol', Buffer.alloc(32, 3))
-      router.handleMessage(
-        carol.peer,
-        msg({ request: { requestType: RequestType.ChannelJoin, stringRequestData: { value: '#secret' } } })
-      )
-      expect(channels.get('#secret')?.keyEpoch).toBe(0)
-      bob.peer.sent.length = 0
-      carol.peer.sent.length = 0
-
-      router.handleMessage(alice.peer, msg({ notification: { channelPart: { channel: '#secret' } } }))
-
-      expect(channels.get('#secret')?.keyEpoch).toBe(1)
-      const bobNotice = bob.peer.sent.find((m) => m.notification?.keyRotationNotice)
-      const carolNotice = carol.peer.sent.find((m) => m.notification?.keyRotationNotice)
-      expect(bobNotice?.notification?.keyRotationNotice?.keyEpoch).toBe(1)
-      expect(carolNotice?.notification?.keyRotationNotice?.keyEpoch).toBe(1)
-    })
-
-    it('does not rotate keys for a plaintext channel', () => {
-      const alice = connectAndName('alice')
-      const bob = connectAndName('bob')
-      for (const p of [alice.peer, bob.peer]) {
-        router.handleMessage(
-          p,
-          msg({ request: { requestType: RequestType.ChannelJoin, stringRequestData: { value: '#general' } } })
-        )
-      }
-      bob.peer.sent.length = 0
-
-      router.handleMessage(alice.peer, msg({ notification: { channelPart: { channel: '#general' } } }))
-
-      expect(bob.peer.sent.find((m) => m.notification?.keyRotationNotice)).toBeUndefined()
-    })
-  })
-
   describe('join password', () => {
     it('accepts any (or no) password when the server has none set', () => {
-      const peer = new FakePeer()
-      const user = router.handleConnect(peer, '127.0.0.1')
+      const { peer } = connect()
       router.handleMessage(
         peer,
         msg({ request: { requestType: RequestType.SetJoinPassword, stringRequestData: { value: '' } } })
@@ -422,13 +308,11 @@ describe('ChatRouter', () => {
         msg({ request: { requestType: RequestType.SetUserName, stringRequestData: { value: 'alice' } } })
       )
       expect(peer.last()?.notification?.userNameSet?.name).toBe('alice')
-      void user
     })
 
     it('accepts SetUserName only after a matching SetJoinPassword', () => {
       router.setPassword('hunter2')
-      const peer = new FakePeer()
-      router.handleConnect(peer, '127.0.0.1')
+      const { peer } = connect()
 
       router.handleMessage(
         peer,
@@ -453,8 +337,7 @@ describe('ChatRouter', () => {
 
     it('rejects a wrong password and never registers the user', () => {
       router.setPassword('hunter2')
-      const peer = new FakePeer()
-      router.handleConnect(peer, '127.0.0.1')
+      const { peer } = connect()
 
       router.handleMessage(
         peer,
@@ -472,6 +355,14 @@ describe('ChatRouter', () => {
       expect(users.isNameInUse('alice')).toBe(false)
     })
 
+    it('tells a Java client, which cannot send a password, that it is not compatible', () => {
+      router.setPassword('hunter2')
+      const { peer } = connect(0)
+      request(peer, RequestType.SetUserName, 'alice')
+      expect(peer.last()?.errorMessage?.errorType).toBe(ErrorType.IncompatibleVersion)
+      expect(peer.closed).toBe(true)
+    })
+
     it('a live password change only gates future joins — an already-connected user is not kicked or re-challenged', () => {
       const alice = connectAndName('alice') // joined while there was no password
       router.setPassword('hunter2')
@@ -484,8 +375,7 @@ describe('ChatRouter', () => {
       expect(channels.isUserInChannel('#general', alice.user.id)).toBe(true)
 
       // A new joiner, meanwhile, is gated by it.
-      const bobPeer = new FakePeer()
-      router.handleConnect(bobPeer, '127.0.0.1')
+      const { peer: bobPeer } = connect()
       router.handleMessage(
         bobPeer,
         msg({ request: { requestType: RequestType.SetUserName, stringRequestData: { value: 'bob' } } })
@@ -496,8 +386,7 @@ describe('ChatRouter', () => {
     it('clearing the password (empty string) removes the gate again', () => {
       router.setPassword('hunter2')
       router.setPassword('')
-      const peer = new FakePeer()
-      router.handleConnect(peer, '127.0.0.1')
+      const { peer } = connect()
 
       router.handleMessage(
         peer,
@@ -508,6 +397,16 @@ describe('ChatRouter', () => {
   })
 
   describe('channel topics (creator-only)', () => {
+    it('lists channels with their creator and topic', () => {
+      const alice = connectAndName('alice')
+      join(alice.peer, '#general')
+      router.handleMessage(alice.peer, msg({ channelTopic: { channel: '#general', topic: 'hi' } }))
+      expect(request(alice.peer, RequestType.ChannelList)?.channelList).toEqual({
+        channels: { values: ['#general'] },
+        channelMeta: [{ channel: '#general', creatorId: alice.user.id, topic: 'hi' }]
+      })
+    })
+
     it('lets the creator set the topic and broadcasts it to everyone', () => {
       const alice = connectAndName('alice')
       const bob = connectAndName('bob')

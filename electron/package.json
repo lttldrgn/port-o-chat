@@ -2,7 +2,7 @@
   "name": "port-o-chat-electron",
   "private": true,
   "version": "1.0.0",
-  "description": "Port-o-chat: LAN chat client/server with opt-in end-to-end encryption",
+  "description": "Port-o-chat: LAN chat client/server with end-to-end encryption, compatible with the Java version",
   "main": "out/main/index.js",
   "type": "commonjs",
   "scripts": {
@@ -18,17 +18,20 @@
     "build:proto": "tsx scripts/build-proto.ts",
     "pretest": "npm run build:proto",
     "pretypecheck": "npm run build:proto",
-    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
-    "test": "vitest run"
+    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json && tsc --noEmit -p tsconfig.test.json",
+    "test": "vitest run",
+    "pretest:java-interop": "npm run build:proto",
+    "test:java-interop": "tsx --tsconfig tsconfig.node.json scripts/java-interop/run.ts"
   },
   "dependencies": {
-    "@noble/ciphers": "^2.3.0",
-    "@noble/curves": "^2.3.0",
-    "@noble/hashes": "^2.3.0",
+    "@noble/ciphers": "^2.5.0",
+    "@noble/curves": "^2.5.2",
+    "@noble/hashes": "^2.5.1",
     "buffer": "^6.0.3",
     "protobufjs": "^7.4.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
+    "ts-mls": "^2.1.0",
     "ws": "^8.21.3"
   },
   "devDependencies": {

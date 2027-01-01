@@ -3,7 +3,7 @@ import type {
   ChannelJoinPartEvent,
   ChatMessageDto,
   ConnectionStatusEvent,
-  PeerKeyChangedEvent,
+  EncryptionStateEvent,
   UserConnectionStatusEvent,
   UserDto
 } from '@shared/protocolTypes'
@@ -35,17 +35,14 @@ export type Action =
   | { type: 'OPEN_CONVERSATION'; ref: ConversationRef }
   | { type: 'CLOSE_CONVERSATION'; ref: ConversationRef }
   | { type: 'DESELECT_CONVERSATION' }
-  | { type: 'NAME_RESULT'; success: boolean; name: string }
-  | { type: 'PASSWORD_RESULT'; success: boolean }
+  | { type: 'NAME_RESULT'; success: boolean; name: string; error?: string }
   | { type: 'SET_CONNECTION_INFO'; host: string; port: number; password: string }
   | { type: 'RECONNECT_STATUS'; status: ReconnectStatus; attempt: number }
   | { type: 'MANUAL_RECONNECT' }
   | { type: 'RESET_ROSTER' }
   | { type: 'GENERAL_ERROR'; message: string }
   | { type: 'CLEAR_GENERAL_ERROR' }
-  | { type: 'PEER_KEY_CHANGED'; event: PeerKeyChangedEvent }
-  | { type: 'TRUST_PEER'; userId: string }
-  | { type: 'CHANNEL_KEY_ROTATED'; channel: string; epoch: number }
+  | { type: 'ENCRYPTION_STATE'; event: EncryptionStateEvent }
   | { type: 'WINDOW_FOCUS_CHANGED'; focused: boolean }
   | { type: 'RESET_SESSION' }
 
@@ -107,10 +104,8 @@ export function reducer(state: AppState, action: Action): AppState {
       // *different*, offline id for, that offline entry is a stale ghost
       // of this same person's previous connection — hide it from the DM
       // list instead of showing both an online and a "(disconnected)"
-      // row for one person. Deliberately NOT deleted from `users`: old
-      // chat messages are still keyed by that original sender id
-      // forever, and MessageList resolves display names from `users`
-      // live, not from anything snapshotted per-message.
+      // row for one person. Not deleted from `users`, since a direct
+      // conversation with the old id may still be open.
       if (action.event.connected) {
         for (const [id, u] of Object.entries(users)) {
           if (id !== incoming.id && u.name === incoming.name && offlineUserIds[id]) {
@@ -260,16 +255,9 @@ export function reducer(state: AppState, action: Action): AppState {
       return {
         ...state,
         myNickname: action.success ? action.name : state.myNickname,
-        nameError: action.success ? null : `"${action.name}" is already taken.`,
+        nameError: action.success ? null : (action.error ?? `"${action.name}" is already taken.`),
         phase: action.success ? 'chat' : state.phase
       }
-
-    case 'PASSWORD_RESULT':
-      // Deliberately does not touch `phase` — unlike NAME_RESULT, a
-      // successful password isn't "you're in the chat," it's just "you're
-      // clear to try a username now" (see ChatController.connect's
-      // docstring for why the two are separate steps).
-      return { ...state, passwordError: action.success ? null : 'Incorrect password.' }
 
     case 'SET_CONNECTION_INFO':
       return {
@@ -290,13 +278,8 @@ export function reducer(state: AppState, action: Action): AppState {
       // every previously-known user's stale entry sitting around forever
       // looking online, alongside whatever fresh (different-id) entries
       // show up for the same people next: exactly the duplicate-user
-      // report this fixes. There's no persistent identity in this app
-      // (see identity.ts — even the desktop app's key is regenerated on
-      // every launch, by design) to reconcile an old id with its owner's
-      // new one automatically, so this is a real, accepted trade-off, not
-      // an oversight: old messages from people who don't reappear in the
-      // fresh roster will show "Unknown user" post-restart, same as any
-      // other truly-unresolvable sender. Channels themselves are equally
+      // report this fixes. Old messages keep their sender's name, which is
+      // part of each message. Channels themselves are equally
       // invalidated (a restarted server's channel registry is just as
       // gone as its user one) — the reconnect loop follows this up with a
       // fresh channel-list request and rejoin pass regardless.
@@ -315,23 +298,20 @@ export function reducer(state: AppState, action: Action): AppState {
     case 'CLEAR_GENERAL_ERROR':
       return { ...state, generalError: null }
 
-    case 'PEER_KEY_CHANGED':
+    case 'ENCRYPTION_STATE': {
+      const encryptionStatuses: AppState['encryptionStatuses'] = {}
+      for (const { destinationId, isChannel, status } of action.event.statuses) {
+        const ref: ConversationRef = isChannel
+          ? { type: 'channel', name: destinationId }
+          : { type: 'dm', userId: destinationId }
+        encryptionStatuses[conversationKey(ref)] = status
+      }
       return {
         ...state,
-        peerKeyWarnings: { ...state.peerKeyWarnings, [action.event.userId]: action.event }
+        encryptionStatuses,
+        usersWithChangedKeys: action.event.usersWithChangedKeys
       }
-
-    case 'TRUST_PEER': {
-      const peerKeyWarnings = { ...state.peerKeyWarnings }
-      delete peerKeyWarnings[action.userId]
-      return { ...state, peerKeyWarnings }
     }
-
-    case 'CHANNEL_KEY_ROTATED':
-      return {
-        ...state,
-        channelKeyEpochs: { ...state.channelKeyEpochs, [action.channel]: action.epoch }
-      }
 
     case 'WINDOW_FOCUS_CHANGED': {
       if (!action.focused || !state.activeConversation) {

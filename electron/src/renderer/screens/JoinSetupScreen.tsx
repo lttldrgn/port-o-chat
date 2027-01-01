@@ -35,18 +35,14 @@ function DesktopJoinForm({
     })
   }, [])
 
-  // Surfaces a nickname-in-use or incorrect-password rejection back onto
-  // this screen — a WS connect succeeding doesn't mean either was accepted.
+  // Surfaces a nickname rejection back onto this screen — a connect
+  // succeeding doesn't mean it was accepted.
   useEffect(() => {
-    if (!busy) return
-    if (state.passwordError) {
-      setError(state.passwordError)
-      setBusy(false)
-    } else if (state.nameError) {
+    if (busy && state.nameError) {
       setError(state.nameError)
       setBusy(false)
     }
-  }, [state.nameError, state.passwordError, busy])
+  }, [state.nameError, busy])
 
   async function handleJoin(): Promise<void> {
     const trimmedName = nickname.trim()
@@ -68,7 +64,16 @@ function DesktopJoinForm({
     setBusy(true)
     setError(null)
     try {
-      await window.portochat.clientConnect(trimmedHost, portNumber, password)
+      const { passwordAccepted } = await window.portochat.clientConnect(
+        trimmedHost,
+        portNumber,
+        password
+      )
+      if (!passwordAccepted) {
+        setError('Incorrect password.')
+        setBusy(false)
+        return
+      }
       dispatch({ type: 'SET_CONNECTION_INFO', host: trimmedHost, port: portNumber, password })
       await window.portochat.setNickname(trimmedName)
       await window.portochat.setConfig({
@@ -94,7 +99,7 @@ function DesktopJoinForm({
         <h1 className={styles.title}>Join a server</h1>
         <p className={styles.subtitle}>
           Connect to a Port-O-Chat server already running on your local network — one hosted by
-          this app, or by the browser-based client.
+          this app or by the Java version.
         </p>
 
         <div className={styles.field}>

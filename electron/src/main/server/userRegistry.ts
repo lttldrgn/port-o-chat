@@ -6,7 +6,11 @@ export interface UserRecord {
   name: string | null
   readonly host: string
   lastSeen: number
-  e2eIdentityKey: Buffer | null
+  /** Everything a client sends is ignored until its version is accepted. */
+  versionCheck: 'waiting' | 'accepted' | 'rejected'
+  /** False for clients of the Java app, which don't know about join passwords. */
+  supportsExtensions: boolean
+  passwordAccepted: boolean
   readonly peer: PeerConnection
 }
 
@@ -26,7 +30,9 @@ export class UserRegistry {
       name: null,
       host,
       lastSeen: Date.now(),
-      e2eIdentityKey: null,
+      versionCheck: 'waiting',
+      supportsExtensions: false,
+      passwordAccepted: false,
       peer
     }
     this.byPeer.set(peer, user)

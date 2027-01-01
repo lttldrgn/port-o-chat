@@ -2,19 +2,19 @@ import type {
   AppConfig,
   ChannelDto,
   ChannelJoinPartEvent,
-  ChannelKeyRotatedEvent,
   ChannelTopicChangedEvent,
   ChatMessageDto,
   ConnectionStatusEvent,
+  ConnectResult,
+  EncryptionStateEvent,
   ErrorEvent,
   HostStartResult,
   IdentityEvent,
   NameResultEvent,
-  PasswordResultEvent,
-  PeerKeyChangedEvent,
   SendMessageParams,
   UserConnectionStatusEvent,
-  UserDto
+  UserDto,
+  UserKeysDto
 } from './protocolTypes'
 
 /**
@@ -35,22 +35,21 @@ export interface PortochatApi {
   /** Changes (or clears, with an empty string) the running server's join password. Only ever affects future join attempts — never kicks anyone already connected. */
   hostSetPassword(password: string): Promise<void>
 
-  /** Establishes the session and submits a join password (empty string if none) — does NOT register a username; call setNickname separately once ready (see onPasswordResult). */
-  clientConnect(host: string, port: number, password: string): Promise<void>
+  /** Connects and submits a join password (empty string if none) — does NOT register a username; call setNickname separately once the password was accepted. */
+  clientConnect(host: string, port: number, password: string): Promise<ConnectResult>
   clientDisconnect(): Promise<void>
 
   sendMessage(params: SendMessageParams): Promise<void>
-  joinChannel(name: string, e2e: boolean): Promise<void>
+  joinChannel(name: string): Promise<void>
   partChannel(name: string): Promise<void>
   requestChannelList(): Promise<void>
   setNickname(name: string): Promise<void>
   setChannelTopic(channel: string, topic: string): Promise<void>
-  /** Manual recovery for a joiner who never received a KeyShare (e.g. the only other "member" was actually a stale dead connection that can never send one — see the reconnect-race note in channelKeyManager.ts) — generates a fresh key and re-shares it to everyone currently in the channel, so the group converges on it instead of the joiner being stuck forever. */
-  resetChannelKey(channel: string): Promise<void>
 
-  getFingerprint(userId: string): Promise<string | null>
-  getMyFingerprint(): Promise<string | null>
-  trustPeerKey(userId: string): Promise<void>
+  /** The encryption keys of a user, which can be oneself. */
+  getUserKeys(userName: string): Promise<UserKeysDto>
+  /** Trusts a changed key. `key` has to be what the user was shown, in case it changes again meanwhile. Resolves to false if that failed. */
+  acceptUserKey(userName: string, key: string): Promise<boolean>
 
   /** Sets the OS taskbar/dock unread badge (macOS/Linux: numeric count; Windows: a plain overlay dot, see main/badgeIcon.ts). */
   setUnreadBadge(count: number): Promise<void>
@@ -68,10 +67,8 @@ export interface PortochatApi {
   onUserList(cb: (users: UserDto[], channel?: string) => void): () => void
   onUserConnectionStatus(cb: (e: UserConnectionStatusEvent) => void): () => void
   onNameResult(cb: (e: NameResultEvent) => void): () => void
-  onPasswordResult(cb: (e: PasswordResultEvent) => void): () => void
   onError(cb: (e: ErrorEvent) => void): () => void
-  onPeerKeyChanged(cb: (e: PeerKeyChangedEvent) => void): () => void
-  onChannelKeyRotated(cb: (e: ChannelKeyRotatedEvent) => void): () => void
+  onEncryptionState(cb: (e: EncryptionStateEvent) => void): () => void
 }
 
 /** IPC invoke channel names. Referenced by both preload.ts and ipc/handlers.ts so they can never drift apart. */
@@ -89,10 +86,8 @@ export const IPC_INVOKE = {
   requestChannelList: 'channel:listRequest',
   setNickname: 'user:setNickname',
   setChannelTopic: 'channel:setTopic',
-  resetChannelKey: 'channel:resetKey',
-  getFingerprint: 'crypto:getFingerprint',
-  getMyFingerprint: 'crypto:getMyFingerprint',
-  trustPeerKey: 'crypto:trustPeerKey',
+  getUserKeys: 'crypto:getUserKeys',
+  acceptUserKey: 'crypto:acceptUserKey',
   setUnreadBadge: 'app:setUnreadBadge',
   openExternalLink: 'app:openExternalLink'
 } as const
@@ -110,8 +105,6 @@ export const IPC_EVENT = {
   userList: 'user:list',
   userConnectionStatus: 'user:connectionStatus',
   nameResult: 'user:nameResult',
-  passwordResult: 'user:passwordResult',
   errorGeneric: 'error:generic',
-  peerKeyChanged: 'crypto:peerKeyChanged',
-  channelKeyRotated: 'crypto:channelKeyRotated'
+  encryptionState: 'crypto:encryptionState'
 } as const

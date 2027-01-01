@@ -42,12 +42,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       api.onUserList((users, channel) => dispatch({ type: 'USER_LIST', users, channel })),
       api.onUserConnectionStatus((event) => dispatch({ type: 'USER_CONNECTION_STATUS', event })),
       api.onNameResult((event) => dispatch({ type: 'NAME_RESULT', ...event })),
-      api.onPasswordResult((event) => dispatch({ type: 'PASSWORD_RESULT', ...event })),
       api.onError((event) => dispatch({ type: 'GENERAL_ERROR', message: event.message })),
-      api.onPeerKeyChanged((event) => dispatch({ type: 'PEER_KEY_CHANGED', event })),
-      api.onChannelKeyRotated((event) =>
-        dispatch({ type: 'CHANNEL_KEY_ROTATED', channel: event.channel, epoch: event.epoch })
-      )
+      api.onEncryptionState((event) => dispatch({ type: 'ENCRYPTION_STATE', event }))
     ]
     return () => unsubscribers.forEach((unsub) => unsub())
   }, [])
@@ -68,16 +64,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     phase: state.phase,
     connectionInfo: state.connectionInfo,
     nickname: state.myNickname,
-    openConversations: state.openConversations,
-    channels: state.channels
+    openConversations: state.openConversations
   })
   useEffect(() => {
     latestRef.current = {
       phase: state.phase,
       connectionInfo: state.connectionInfo,
       nickname: state.myNickname,
-      openConversations: state.openConversations,
-      channels: state.channels
+      openConversations: state.openConversations
     }
     // Leaving the 'chat' phase only ever happens via an intentional
     // disconnect (RESET_SESSION) or a successful NAME_RESULT into it — stop
@@ -96,28 +90,29 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const info = latestRef.current.connectionInfo
       if (!info) break
       try {
-        await window.portochat.clientConnect(info.host, info.port, info.password)
-        // clientConnect only resolves once the transport is up — it does NOT
-        // mean the password or the nickname was actually accepted (see its
-        // docstring in ipc-contract.ts). Waiting for the real verdicts here
-        // (rather than firing setNickname and declaring victory) is what
-        // stops a stale/incorrect remembered password from silently landing
-        // in a half-connected state that looks fine but never joined.
-        const passwordOk = await new Promise<boolean>((resolve) => {
-          const unsubscribe = window.portochat.onPasswordResult((result) => {
-            unsubscribe()
-            resolve(result.success)
-          })
-        })
-        if (!passwordOk) throw new Error('Incorrect password')
+        const { passwordAccepted } = await window.portochat.clientConnect(
+          info.host,
+          info.port,
+          info.password
+        )
+        if (!passwordAccepted) throw new Error('Incorrect password')
 
-        await window.portochat.setNickname(latestRef.current.nickname)
-        const nameOk = await new Promise<boolean>((resolve) => {
-          const unsubscribe = window.portochat.onNameResult((result) => {
-            unsubscribe()
-            resolve(result.success)
+        // Listen first, so the answer can't be missed. The nickname can still
+        // be taken, for example by our old connection that the server hasn't
+        // noticed is gone.
+        const nameResult = new Promise<boolean>((resolve) => {
+          const unsubscribeName = window.portochat.onNameResult((result) => finish(result.success))
+          const unsubscribeStatus = window.portochat.onConnectionStatus((event) => {
+            if (event.state === 'disconnected') finish(false)
           })
+          function finish(success: boolean): void {
+            unsubscribeName()
+            unsubscribeStatus()
+            resolve(success)
+          }
         })
+        await window.portochat.setNickname(latestRef.current.nickname)
+        const nameOk = await nameResult
         if (!nameOk) throw new Error('Nickname rejected')
 
         // The server we just reconnected to may not be the same process
@@ -135,7 +130,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         // join, same as any other client's first time.
         for (const ref of latestRef.current.openConversations) {
           if (ref.type === 'channel') {
-            window.portochat.joinChannel(ref.name, latestRef.current.channels[ref.name]?.e2e ?? false)
+            window.portochat.joinChannel(ref.name)
           }
         }
         dispatch({ type: 'RECONNECT_STATUS', status: 'idle', attempt: 0 })

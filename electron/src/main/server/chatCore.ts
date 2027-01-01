@@ -1,4 +1,5 @@
 import { ChannelRegistry } from './channelRegistry'
+import { GroupManager } from './groupManager'
 import { KeepaliveTimer } from './keepalive'
 import { ChatRouter } from './router'
 import { UserRegistry } from './userRegistry'
@@ -15,7 +16,12 @@ import { UserRegistry } from './userRegistry'
 export class ChatCore {
   readonly users = new UserRegistry()
   readonly channels = new ChannelRegistry()
-  readonly router = new ChatRouter(this.users, this.channels)
+  private readonly timers = new Set<ReturnType<typeof setTimeout>>()
+  readonly router = new ChatRouter(
+    this.users,
+    this.channels,
+    new GroupManager((task, delayMs) => this.schedule(task, delayMs))
+  )
   private readonly keepalive = new KeepaliveTimer(this.users)
 
   start(): void {
@@ -29,5 +35,15 @@ export class ChatCore {
 
   stop(): void {
     this.keepalive.stop()
+    for (const timer of this.timers) clearTimeout(timer)
+    this.timers.clear()
+  }
+
+  private schedule(task: () => void, delayMs: number): void {
+    const timer = setTimeout(() => {
+      this.timers.delete(timer)
+      task()
+    }, delayMs)
+    this.timers.add(timer)
   }
 }

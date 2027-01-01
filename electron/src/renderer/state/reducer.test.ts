@@ -8,20 +8,19 @@ function baseState(overrides: Partial<AppState> = {}): AppState {
 }
 
 function userDto(overrides: Partial<UserDto> = {}): UserDto {
-  return { id: 'u1', name: 'mike', host: '127.0.0.1', e2eCapable: false, ...overrides }
+  return { id: 'u1', name: 'mike', ...overrides }
 }
 
 function msg(overrides: Partial<ChatMessageDto> = {}): ChatMessageDto {
   return {
     clientMessageId: 'm1',
     senderId: 'other',
+    senderName: 'other',
     destinationId: '#general',
     isChannel: true,
     isAction: false,
     message: 'hi',
     timestamp: Date.now(),
-    e2e: false,
-    decryptFailed: false,
     ...overrides
   }
 }
@@ -146,7 +145,7 @@ describe('reconnect', () => {
       users: { u1: userDto({ id: 'u1' }) },
       offlineUserIds: { u1: true },
       hiddenUserIds: { u0: true },
-      channels: { '#general': { name: '#general', e2e: false, creatorId: 'u1', topic: '' } },
+      channels: { '#general': { name: '#general', creatorId: 'u1', topic: '' } },
       channelMembers: { '#general': ['u1'] },
       messages: { 'channel:#general': [msg({ senderId: 'u1' })] }
     })
@@ -156,7 +155,7 @@ describe('reconnect', () => {
     expect(next.hiddenUserIds).toEqual({})
     expect(next.channels).toEqual({})
     expect(next.channelMembers).toEqual({})
-    // Not wiped — only the roster used to resolve display names/status.
+    // Not wiped — only the roster
     expect(next.messages['channel:#general']).toHaveLength(1)
   })
 })
@@ -172,7 +171,7 @@ describe('user connection status', () => {
     expect(next.offlineUserIds['u1']).toBe(true)
   })
 
-  it('reconnecting under a new id hides the old entry from the DM list, without deleting it (old messages still need it for the sender name)', () => {
+  it('reconnecting under a new id hides the old entry from the DM list, without deleting it (a conversation with it may still be open)', () => {
     let state = baseState({ users: { u1: userDto({ id: 'u1', name: 'mike' }) } })
     state = reducer(state, {
       type: 'USER_CONNECTION_STATUS',
@@ -185,8 +184,7 @@ describe('user connection status', () => {
       type: 'USER_CONNECTION_STATUS',
       event: { user: userDto({ id: 'u2', name: 'mike' }), connected: true }
     })
-    // Still resolvable (e.g. by MessageList looking up an old message's
-    // sender), just no longer offline and now flagged hidden so the DM
+    // Still resolvable, just no longer offline and now flagged hidden so the DM
     // sidebar (which filters on hiddenUserIds) doesn't show it.
     expect(next.users['u1']).toBeDefined()
     expect(next.offlineUserIds['u1']).toBeUndefined()
@@ -222,5 +220,32 @@ describe('leaving a channel', () => {
     const next = reducer(state, { type: 'CLOSE_CONVERSATION', ref: { type: 'channel', name: '#general' } })
 
     expect(next.channelMembers['#random']).toEqual(['me', 'someone-else'])
+  })
+})
+
+describe('encryption state', () => {
+  it('replaces all statuses, keyed by conversation, and the users with changed keys', () => {
+    let state = baseState({ encryptionStatuses: { 'channel:#old': 'encrypted' } })
+    state = reducer(state, {
+      type: 'ENCRYPTION_STATE',
+      event: {
+        statuses: [
+          { destinationId: '#general', isChannel: true, status: 'encrypted' },
+          { destinationId: 'u1', isChannel: false, status: 'blocked' }
+        ],
+        usersWithChangedKeys: ['mike']
+      }
+    })
+    expect(state.encryptionStatuses).toEqual({ 'channel:#general': 'encrypted', 'dm:u1': 'blocked' })
+    expect(state.usersWithChangedKeys).toEqual(['mike'])
+  })
+})
+
+describe('nickname result', () => {
+  it('shows the given reason, or that the name is taken', () => {
+    const taken = reducer(baseState(), { type: 'NAME_RESULT', success: false, name: 'mike' })
+    expect(taken.nameError).toBe('"mike" is already taken.')
+    const invalid = reducer(baseState(), { type: 'NAME_RESULT', success: false, name: '', error: 'Too long.' })
+    expect(invalid.nameError).toBe('Too long.')
   })
 })

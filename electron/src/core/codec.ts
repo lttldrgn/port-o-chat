@@ -18,16 +18,23 @@ const MSG_TYPE_PROTO_MESSAGE = 0x00
  */
 const MIN_PAYLOAD_LENGTH = 1 + LEGACY_HEADER_LENGTH + 4
 
+const FLAG_PLAIN = 0x00
+const FLAG_ENCRYPTED = 0x01
+
+/** Encrypts or decrypts everything in a frame after the flag. Opening throws if the data was tampered with. */
+export interface FrameCipher {
+  seal(data: Buffer): Buffer
+  open(data: Buffer): Buffer
+}
+
 /**
  * Encodes a PortoChatMessage into the exact byte layout the Java
- * ConnectionHandler/DefaultData/ProtoMessage classes read, wrapped with the
+ * ConnectionHandler/ChatHandler/ProtoMessage classes read, wrapped with the
  * outer length prefix and ready to write to a socket.
  *
- * Always writes encryption flag = 0 (plaintext). This app never implements
- * the legacy RSA/AES transport handshake (see PORTING-NOTES.md) — E2E
- * encryption, when used, lives inside the protobuf payload itself.
+ * @param cipher Set once the connection is encrypted (see main/net/connectionCrypto.ts)
  */
-export function encodeFrame(message: portochat.IPortoChatMessage): Buffer {
+export function encodeFrame(message: portochat.IPortoChatMessage, cipher?: FrameCipher): Buffer {
   const protobufBytes = portochat.PortoChatMessage.encode(message).finish()
   if (protobufBytes.length > MAX_PROTOBUF_SIZE) {
     throw new CodecError(
@@ -35,22 +42,21 @@ export function encodeFrame(message: portochat.IPortoChatMessage): Buffer {
     )
   }
 
-  const bodyLen = LEGACY_HEADER_LENGTH + 4 + protobufBytes.length
-  const payload = Buffer.alloc(1 + LEGACY_HEADER_LENGTH + 4 + protobufBytes.length)
-  let offset = 0
-  payload.writeUInt8(0, offset) // encryption flag: always plaintext
-  offset += 1
-  payload.writeUInt8(MSG_TYPE_PROTO_MESSAGE, offset)
-  offset += 1
-  payload.writeInt32BE(bodyLen, offset)
-  offset += 4
-  payload.writeBigInt64BE(BigInt(Date.now()), offset)
-  offset += 8
-  payload.writeInt32BE(protobufBytes.length, offset)
-  offset += 4
-  Buffer.from(protobufBytes).copy(payload, offset)
+  const body = Buffer.alloc(LEGACY_HEADER_LENGTH + 4 + protobufBytes.length)
+  let offset = body.writeUInt8(MSG_TYPE_PROTO_MESSAGE, 0)
+  offset = body.writeInt32BE(body.length, offset)
+  // Two halves, since not every browser Buffer polyfill can write a BigInt
+  const now = Date.now()
+  offset = body.writeUInt32BE(Math.floor(now / 2 ** 32), offset)
+  offset = body.writeUInt32BE(now % 2 ** 32, offset)
+  offset = body.writeInt32BE(protobufBytes.length, offset)
+  body.set(protobufBytes, offset)
 
-  return wrapFrame(payload)
+  return wrapFrame(
+    cipher
+      ? Buffer.concat([Buffer.from([FLAG_ENCRYPTED]), cipher.seal(body)])
+      : Buffer.concat([Buffer.from([FLAG_PLAIN]), body])
+  )
 }
 
 /**
@@ -58,34 +64,49 @@ export function encodeFrame(message: portochat.IPortoChatMessage): Buffer {
  * FrameStreamParser) into a PortoChatMessage. Validates every length field
  * against the others before trusting any of them — every inbound frame is
  * treated as hostile input.
+ *
+ * @returns Null for a frame that has to be ignored: an unencrypted one on an
+ *          encrypted connection (it could come from somebody else on the
+ *          network, or was sent just before encryption was turned on), or an
+ *          encrypted one before there is a key
  */
-export function decodeFrame(payload: Buffer): portochat.PortoChatMessage {
+export function decodeFrame(
+  payload: Buffer,
+  cipher?: FrameCipher
+): portochat.PortoChatMessage | null {
   if (payload.length < MIN_PAYLOAD_LENGTH) {
     throw new CodecError(`frame payload of ${payload.length} bytes is too short`)
   }
-
-  let offset = 0
-  const flag = payload.readUInt8(offset)
-  offset += 1
-  if (flag !== 0) {
-    // We never send SetUserPublicKey/enable the legacy handshake, so a
-    // correctly-behaving peer never has a reason to encrypt traffic to us.
-    // Don't attempt to decrypt — treat it as an unsupported/hostile frame.
+  const flag = payload.readUInt8(0)
+  if (flag !== FLAG_PLAIN && flag !== FLAG_ENCRYPTED) {
     throw new CodecError(`unsupported encryption flag ${flag}`)
   }
+  const encrypted = flag === FLAG_ENCRYPTED
+  return encrypted === (cipher !== undefined) ? decodeBody(openBody(payload.subarray(1), cipher)) : null
+}
 
-  const msgType = payload.readUInt8(offset)
-  offset += 1
+function openBody(data: Buffer, cipher: FrameCipher | undefined): Buffer {
+  let body = data
+  if (cipher) {
+    try {
+      body = cipher.open(data)
+    } catch (err) {
+      throw new CodecError(`failed to decrypt frame: ${(err as Error).message}`)
+    }
+    if (body.length < LEGACY_HEADER_LENGTH + 4) throw new CodecError('decrypted frame is too short')
+  }
+  return body
+}
+
+function decodeBody(body: Buffer): portochat.PortoChatMessage {
+  const msgType = body.readUInt8(0)
   if (msgType !== MSG_TYPE_PROTO_MESSAGE) {
     throw new CodecError(`unknown message type ${msgType}`)
   }
-
-  const bodyLen = payload.readInt32BE(offset)
-  offset += 4
-  offset += 8 // timestamp: informational only, not validated
-
-  const protobufLen = payload.readInt32BE(offset)
-  offset += 4
+  const bodyLen = body.readInt32BE(1)
+  // followed by the timestamp: informational only, not validated
+  const protobufLen = body.readInt32BE(LEGACY_HEADER_LENGTH)
+  const offset = LEGACY_HEADER_LENGTH + 4
 
   if (protobufLen < 0 || protobufLen > MAX_PROTOBUF_SIZE) {
     throw new CodecError(`protobuf length ${protobufLen} out of bounds`)
@@ -94,15 +115,14 @@ export function decodeFrame(payload: Buffer): portochat.PortoChatMessage {
   if (bodyLen !== expectedBodyLen) {
     throw new CodecError(`bodyLen ${bodyLen} does not match expected ${expectedBodyLen}`)
   }
-  if (offset + protobufLen !== payload.length) {
+  if (offset + protobufLen !== body.length) {
     throw new CodecError(
       `declared protobuf length ${protobufLen} does not match remaining payload size`
     )
   }
 
-  const protobufBytes = payload.subarray(offset, offset + protobufLen)
   try {
-    return portochat.PortoChatMessage.decode(protobufBytes)
+    return portochat.PortoChatMessage.decode(body.subarray(offset))
   } catch (err) {
     throw new CodecError(`failed to decode protobuf payload: ${(err as Error).message}`)
   }

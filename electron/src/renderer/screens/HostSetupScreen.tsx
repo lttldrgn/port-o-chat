@@ -132,6 +132,9 @@ export function HostSetupScreen() {
         </button>
         <p className={styles.errorText}>{error}</p>
         <p className={styles.hint}>
+          The Java version of Port-O-Chat can join too, but only if there is no password.
+        </p>
+        <p className={styles.hint}>
           This only works for devices on the same local network. Reaching this server from the
           internet requires port forwarding on your router — Port-O-Chat does not do NAT
           traversal or relaying.

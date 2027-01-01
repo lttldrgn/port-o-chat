@@ -4,15 +4,13 @@ import type {
   AppConfig,
   ChannelDto,
   ChannelJoinPartEvent,
-  ChannelKeyRotatedEvent,
   ChannelTopicChangedEvent,
   ChatMessageDto,
   ConnectionStatusEvent,
+  EncryptionStateEvent,
   ErrorEvent,
   IdentityEvent,
   NameResultEvent,
-  PasswordResultEvent,
-  PeerKeyChangedEvent,
   SendMessageParams,
   UserConnectionStatusEvent,
   UserDto
@@ -29,6 +27,11 @@ function subscribe<T>(channel: string, cb: (payload: T) => void): () => void {
   return () => ipcRenderer.removeListener(channel, listener)
 }
 
+/** Electron puts text about IPC in front of errors, which users shouldn't see. */
+function rethrowOriginal(err: Error): never {
+  throw new Error(err.message.replace(/^Error invoking remote method '[^']*': (Error: )?/, ''))
+}
+
 const api: PortochatApi = {
   capabilities: { canHost: true },
 
@@ -36,26 +39,25 @@ const api: PortochatApi = {
   setConfig: (patch: Partial<AppConfig>) => ipcRenderer.invoke(IPC_INVOKE.setConfig, patch),
 
   hostStart: (port: number, password?: string) =>
-    ipcRenderer.invoke(IPC_INVOKE.hostStart, port, password),
+    ipcRenderer.invoke(IPC_INVOKE.hostStart, port, password).catch(rethrowOriginal),
   hostStop: () => ipcRenderer.invoke(IPC_INVOKE.hostStop),
   hostSetPassword: (password: string) => ipcRenderer.invoke(IPC_INVOKE.hostSetPassword, password),
 
   clientConnect: (host: string, port: number, password: string) =>
-    ipcRenderer.invoke(IPC_INVOKE.clientConnect, host, port, password),
+    ipcRenderer.invoke(IPC_INVOKE.clientConnect, host, port, password).catch(rethrowOriginal),
   clientDisconnect: () => ipcRenderer.invoke(IPC_INVOKE.clientDisconnect),
 
   sendMessage: (params: SendMessageParams) => ipcRenderer.invoke(IPC_INVOKE.sendMessage, params),
-  joinChannel: (name: string, e2e: boolean) => ipcRenderer.invoke(IPC_INVOKE.joinChannel, name, e2e),
+  joinChannel: (name: string) => ipcRenderer.invoke(IPC_INVOKE.joinChannel, name),
   partChannel: (name: string) => ipcRenderer.invoke(IPC_INVOKE.partChannel, name),
   requestChannelList: () => ipcRenderer.invoke(IPC_INVOKE.requestChannelList),
   setNickname: (name: string) => ipcRenderer.invoke(IPC_INVOKE.setNickname, name),
   setChannelTopic: (channel: string, topic: string) =>
     ipcRenderer.invoke(IPC_INVOKE.setChannelTopic, channel, topic),
-  resetChannelKey: (channel: string) => ipcRenderer.invoke(IPC_INVOKE.resetChannelKey, channel),
 
-  getFingerprint: (userId: string) => ipcRenderer.invoke(IPC_INVOKE.getFingerprint, userId),
-  getMyFingerprint: () => ipcRenderer.invoke(IPC_INVOKE.getMyFingerprint),
-  trustPeerKey: (userId: string) => ipcRenderer.invoke(IPC_INVOKE.trustPeerKey, userId),
+  getUserKeys: (userName: string) => ipcRenderer.invoke(IPC_INVOKE.getUserKeys, userName),
+  acceptUserKey: (userName: string, key: string) =>
+    ipcRenderer.invoke(IPC_INVOKE.acceptUserKey, userName, key),
 
   setUnreadBadge: (count: number) => ipcRenderer.invoke(IPC_INVOKE.setUnreadBadge, count),
   openExternalLink: (url: string) => ipcRenderer.invoke(IPC_INVOKE.openExternalLink, url),
@@ -78,12 +80,9 @@ const api: PortochatApi = {
   onUserConnectionStatus: (cb: (e: UserConnectionStatusEvent) => void) =>
     subscribe(IPC_EVENT.userConnectionStatus, cb),
   onNameResult: (cb: (e: NameResultEvent) => void) => subscribe(IPC_EVENT.nameResult, cb),
-  onPasswordResult: (cb: (e: PasswordResultEvent) => void) => subscribe(IPC_EVENT.passwordResult, cb),
   onError: (cb: (e: ErrorEvent) => void) => subscribe(IPC_EVENT.errorGeneric, cb),
-  onPeerKeyChanged: (cb: (e: PeerKeyChangedEvent) => void) =>
-    subscribe(IPC_EVENT.peerKeyChanged, cb),
-  onChannelKeyRotated: (cb: (e: ChannelKeyRotatedEvent) => void) =>
-    subscribe(IPC_EVENT.channelKeyRotated, cb)
+  onEncryptionState: (cb: (e: EncryptionStateEvent) => void) =>
+    subscribe(IPC_EVENT.encryptionState, cb)
 }
 
 contextBridge.exposeInMainWorld('portochat', api)

@@ -1,4 +1,7 @@
+import { randomBytes } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
+import { MAX_FRAME_SIZE, MAX_PROTOBUF_SIZE } from '@shared/constants'
+import { ConnectionCipher } from '../main/net/connectionCrypto'
 import { CodecError, decodeFrame, encodeFrame } from './codec'
 import { FrameStreamParser } from './framing'
 import { portochat } from '@proto/portochat'
@@ -13,60 +16,63 @@ function roundTripPayload(message: portochat.IPortoChatMessage): Buffer {
 
 describe('encodeFrame / decodeFrame round trip', () => {
   it('round-trips a ChatMessage', () => {
-    const original: portochat.IPortoChatMessage = {
+    const payload = roundTripPayload({
       chatMessage: {
         senderId: 'sender-1',
         destinationId: '#general',
         isChannel: true,
-        message: 'hello there',
-        isAction: false
+        encryptedContent: new Uint8Array([1, 2, 3])
       }
-    }
-    const payload = roundTripPayload(original)
+    })
     const decoded = decodeFrame(payload)
-    expect(decoded.chatMessage?.senderId).toBe('sender-1')
-    expect(decoded.chatMessage?.destinationId).toBe('#general')
-    expect(decoded.chatMessage?.message).toBe('hello there')
+    expect(decoded?.chatMessage?.senderId).toBe('sender-1')
+    expect(decoded?.chatMessage?.destinationId).toBe('#general')
+    expect(Array.from(decoded?.chatMessage?.encryptedContent ?? [])).toEqual([1, 2, 3])
   })
 
-  it('round-trips a KeyShare (new E2E message type)', () => {
-    const original: portochat.IPortoChatMessage = {
-      keyShare: {
-        channel: '#secret',
-        toUserId: 'user-b',
-        fromUserId: 'user-a',
-        wrappedKey: new Uint8Array([1, 2, 3, 4]),
-        nonce: new Uint8Array(12).fill(9),
-        keyEpoch: 3
-      }
-    }
-    const payload = roundTripPayload(original)
-    const decoded = decodeFrame(payload)
-    expect(decoded.keyShare?.channel).toBe('#secret')
-    expect(decoded.keyShare?.keyEpoch).toBe(3)
-    expect(Array.from(decoded.keyShare?.wrappedKey ?? [])).toEqual([1, 2, 3, 4])
+  it('writes the time as a 64-bit number', () => {
+    const before = Date.now()
+    const time = Number(roundTripPayload({ ping: { timestamp: 1 } }).readBigInt64BE(6))
+    expect(time).toBeGreaterThanOrEqual(before)
+    expect(time).toBeLessThanOrEqual(Date.now())
   })
 
-  it('a legacy-schema decoder ignores new fields without throwing (forward-compat)', () => {
-    // Simulates an old Java peer: decode using only the fields that existed
-    // in the original portochat.proto, proving new additions don't break it.
-    const withNewFields: portochat.IPortoChatMessage = {
-      chatMessage: {
-        senderId: 's',
-        destinationId: 'd',
-        isChannel: false,
-        message: 'hi',
-        isAction: false,
-        e2eCiphertext: new Uint8Array([1, 2, 3]),
-        e2eNonce: new Uint8Array([4, 5, 6]),
-        e2eKeyEpoch: 7
-      }
+  it('fits the largest allowed message in an encrypted frame, and refuses a larger one', () => {
+    const cipher = new ConnectionCipher(randomBytes(32))
+    const messageOfSize = (size: number): portochat.IPortoChatMessage => {
+      const empty = { groupWelcome: { welcome: new Uint8Array(size) } }
+      const overhead = portochat.PortoChatMessage.encode(empty).finish().length - size
+      return { groupWelcome: { welcome: new Uint8Array(size - overhead) } }
     }
-    const bytes = portochat.PortoChatMessage.encode(withNewFields).finish()
-    // Decode with the same schema (protobuf's unknown-field skipping is
-    // symmetric regardless of which side has "old" vs "new" fields defined;
-    // this asserts the encode/decode itself never throws on mixed content).
-    expect(() => portochat.PortoChatMessage.decode(bytes)).not.toThrow()
+    const frame = encodeFrame(messageOfSize(MAX_PROTOBUF_SIZE), cipher)
+    expect(frame.length).toBe(2 + MAX_FRAME_SIZE)
+    expect(decodeFrame(frame.subarray(2), cipher)?.groupWelcome).toBeTruthy()
+    expect(() => encodeFrame(messageOfSize(MAX_PROTOBUF_SIZE + 1), cipher)).toThrow(CodecError)
+  })
+})
+
+describe('connection encryption', () => {
+  const cipher = new ConnectionCipher(randomBytes(32))
+
+  it('round-trips a message, with the flag set', () => {
+    const payload = encodeFrame({ ping: { timestamp: 7 } }, cipher).subarray(2)
+    expect(payload[0]).toBe(1)
+    expect(Number(decodeFrame(payload, cipher)?.ping?.timestamp)).toBe(7)
+  })
+
+  it('ignores an unencrypted frame on an encrypted connection, and the other way around', () => {
+    const plain = encodeFrame({ ping: { timestamp: 7 } }).subarray(2)
+    const encrypted = encodeFrame({ ping: { timestamp: 7 } }, cipher).subarray(2)
+    expect(decodeFrame(plain, cipher)).toBeNull()
+    expect(decodeFrame(encrypted)).toBeNull()
+  })
+
+  it('rejects data that was changed or encrypted with another key', () => {
+    const payload = encodeFrame({ ping: { timestamp: 7 } }, cipher).subarray(2)
+    expect(() => decodeFrame(payload, new ConnectionCipher(randomBytes(32)))).toThrow(CodecError)
+    payload[payload.length - 20]! ^= 1
+    expect(() => decodeFrame(payload, cipher)).toThrow(CodecError)
+    expect(() => decodeFrame(Buffer.from([1, ...Array<number>(20).fill(0)]), cipher)).toThrow(CodecError)
   })
 })
 
@@ -84,7 +90,7 @@ describe('decodeFrame hostile-input handling', () => {
   it('rejects an unsupported encryption flag', () => {
     const payload = roundTripPayload({ ping: { timestamp: 1 } })
     const corrupted = Buffer.from(payload)
-    corrupted.writeUInt8(1, 0) // flag = 1 (legacy encrypted), never sent by us
+    corrupted.writeUInt8(2, 0)
     expect(() => decodeFrame(corrupted)).toThrow(CodecError)
   })
 

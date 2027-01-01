@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.web.json",
+  "compilerOptions": {
+    "composite": false,
+    "noUncheckedIndexedAccess": true
+  },
+  "include": ["src/web/**/*.test.ts", "src/renderer/env.d.ts"],
+  "exclude": []
+}

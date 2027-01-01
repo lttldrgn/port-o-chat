@@ -9,8 +9,7 @@ function toBuffer(data: RawData): Buffer {
 }
 
 /**
- * Accepts a WebSocket connection (browser clients, and this app's own
- * client once it switches transports) and feeds it into the same shared
+ * Accepts a WebSocket connection (browser clients) and feeds it into the same shared
  * ChatCore as the raw-TCP listener — a WS peer and a TCP peer land in the
  * same UserRegistry/ChannelRegistry with zero special-casing. The outer
  * uint16 length prefix is kept inside each binary WS message even though
@@ -24,6 +23,7 @@ export function handleWsConnection(core: ChatCore, ws: WebSocket, remoteHost: st
       return ws.readyState === ws.CLOSING || ws.readyState === ws.CLOSED
     },
     write: (bytes) => ws.send(bytes),
+    end: () => ws.close(),
     destroy: () => ws.terminate()
   }
 

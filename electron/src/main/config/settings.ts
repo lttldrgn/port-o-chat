@@ -3,10 +3,10 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AppConfig } from '@shared/protocolTypes'
 
-// The ONLY thing ever persisted to disk by this app. Deliberately a narrow,
-// explicit field set (window size, last nickname, last host/port) — never a
-// generic "save arbitrary data" API, so chat content and key material have
-// no path to disk by construction. See README.md's no-persistence guarantee.
+// A narrow, explicit field set (window size, last nickname, last host/port),
+// never a generic "save arbitrary data" API. Together with the encryption keys
+// (see keyStorage.ts) this is all that is ever persisted to disk, so chat
+// content has no path there. See README.md's no-persistence guarantee.
 
 const CONFIG_FILENAME = 'config.json'
 

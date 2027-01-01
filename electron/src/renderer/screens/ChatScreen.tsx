@@ -2,14 +2,13 @@ import { useEffect, useMemo, useState } from 'react'
 import { ChannelTopicBar } from '../components/ChannelTopicBar'
 import { Composer } from '../components/Composer'
 import { EncryptionBadge } from '../components/EncryptionBadge'
-import { FingerprintDialog } from '../components/FingerprintDialog'
 import { HostPasswordDialog } from '../components/HostPasswordDialog'
 import { KeyChangeWarningBanner } from '../components/KeyChangeWarningBanner'
+import { KeyDialog } from '../components/KeyDialog'
 import { MemberList } from '../components/MemberList'
 import { MessageList } from '../components/MessageList'
 import { Modal } from '../components/Modal'
 import { Sidebar } from '../components/Sidebar'
-import { StuckKeyBanner } from '../components/StuckKeyBanner'
 import { VerifyNudgeBanner } from '../components/VerifyNudgeBanner'
 import { useMediaQuery } from '../hooks/useMediaQuery'
 import { MAX_RECONNECT_ATTEMPTS, useStore } from '../state/store'
@@ -18,9 +17,8 @@ import styles from './ChatScreen.module.css'
 
 export function ChatScreen() {
   const { state, dispatch } = useStore()
-  const [fingerprintTarget, setFingerprintTarget] = useState<{ userId: string; isSelf: boolean } | null>(
-    null
-  )
+  /** Name of the user whose key is shown. */
+  const [keyTarget, setKeyTarget] = useState<string | null>(null)
   const [toast, setToast] = useState<string | null>(null)
   const [showHostPassword, setShowHostPassword] = useState(false)
   const [showMembers, setShowMembers] = useState(false)
@@ -31,15 +29,14 @@ export function ChatScreen() {
   // full-width screens, one at a time, with a back button between them.
   const isCompact = useMediaQuery('(max-width: 900px)')
   const isMobile = useMediaQuery('(max-width: 600px)')
-  // Session-only (never persisted, matching the app's zero-persistence
-  // stance): which peers we've already nudged to verify their safety
-  // number, so the prompt shows once per DM per session rather than every
-  // time the conversation is reopened.
+  // Session-only: names of users we've already nudged to compare keys with,
+  // so the prompt shows once per DM per session rather than every time the
+  // conversation is reopened.
   const [nudgedUsers, setNudgedUsers] = useState<Set<string>>(new Set())
 
-  function openFingerprint(userId: string, isSelf: boolean): void {
-    setNudgedUsers((prev) => (prev.has(userId) ? prev : new Set(prev).add(userId)))
-    setFingerprintTarget({ userId, isSelf })
+  function openKey(userName: string): void {
+    setNudgedUsers((prev) => (prev.has(userName) ? prev : new Set(prev).add(userName)))
+    setKeyTarget(userName)
   }
 
   useEffect(() => {
@@ -84,41 +81,10 @@ export function ChatScreen() {
     return user ? [user] : []
   }, [active, state.channelMembers, state.users])
 
-  const dmWarning =
-    active?.type === 'dm' ? state.peerKeyWarnings[active.userId] : undefined
-
-  // Reflects whether E2E is actually healthy right now for the active
-  // conversation, not just whether it's flagged as E2E: a channel whose key
-  // hasn't arrived yet, or any participant whose key changed and hasn't
-  // been re-verified, shows as pending/unverified rather than a flat
-  // "Encrypted" that would overstate the current state of things.
-  const encryptionStatus = useMemo((): 'plain' | 'encrypted' | 'pending' | 'warning' => {
-    if (!active) return 'plain'
-    if (active.type === 'dm') {
-      if (!state.users[active.userId]?.e2eCapable) return 'plain'
-      if (dmWarning) return 'warning'
-      return 'encrypted'
-    }
-    const channel = state.channels[active.name]
-    if (!channel?.e2e) return 'plain'
-    if (members.some((m) => state.peerKeyWarnings[m.id])) return 'warning'
-    if (state.channelKeyEpochs[active.name] === undefined) return 'pending'
-    return 'encrypted'
-  }, [active, state.channels, state.users, state.peerKeyWarnings, state.channelKeyEpochs, members, dmWarning])
-
-  // A channel key normally arrives within a second or two of joining. If
-  // it's still 'pending' after a while, the most likely explanation is
-  // the reconnect race described in channelKeyManager.ts's resetChannel
-  // docstring: the only other "member" the server reports is actually a
-  // stale dead connection that will never send one — with nothing else
-  // to trigger a retry, the joiner would otherwise be stuck forever.
-  const [showKeyStuckBanner, setShowKeyStuckBanner] = useState(false)
-  useEffect(() => {
-    setShowKeyStuckBanner(false)
-    if (encryptionStatus !== 'pending') return
-    const timer = setTimeout(() => setShowKeyStuckBanner(true), 8000)
-    return () => clearTimeout(timer)
-  }, [encryptionStatus, activeKey])
+  const encryptionStatus = activeKey ? state.encryptionStatuses[activeKey] : undefined
+  const changedMembers = members
+    .map((member) => member.name)
+    .filter((name) => state.usersWithChangedKeys.includes(name))
 
   return (
     <div className={styles.page}>
@@ -174,7 +140,7 @@ export function ChatScreen() {
 
       {showHostPassword && <HostPasswordDialog onClose={() => setShowHostPassword(false)} />}
       <div className={styles.layout}>
-        {(!isMobile || !active) && <Sidebar onOpenFingerprint={openFingerprint} />}
+        {(!isMobile || !active) && <Sidebar onOpenKey={openKey} />}
 
         {(!isMobile || !!active) && (
         <div className={styles.mainColumn}>
@@ -226,37 +192,19 @@ export function ChatScreen() {
                   }
                 />
               )}
-              {active.type === 'channel' && showKeyStuckBanner && (
-                <StuckKeyBanner
-                  onReset={() => {
-                    window.portochat.resetChannelKey(active.name)
-                    setShowKeyStuckBanner(false)
-                  }}
-                />
-              )}
-              {dmWarning ? (
-                <KeyChangeWarningBanner
-                  userName={title}
-                  onViewFingerprint={() =>
-                    openFingerprint(active.type === 'dm' ? active.userId : '', false)
-                  }
-                />
-              ) : (
-                active.type === 'dm' &&
+              <KeyChangeWarningBanner userNames={changedMembers} onViewKey={openKey} />
+              {active.type === 'dm' &&
                 encryptionStatus === 'encrypted' &&
-                !nudgedUsers.has(active.userId) && (
+                changedMembers.length === 0 &&
+                !nudgedUsers.has(title) && (
                   <VerifyNudgeBanner
                     userName={title}
-                    onViewFingerprint={() => openFingerprint(active.userId, false)}
-                    onDismiss={() =>
-                      setNudgedUsers((prev) => new Set(prev).add(active.userId))
-                    }
+                    onViewKey={() => openKey(title)}
+                    onDismiss={() => setNudgedUsers((prev) => new Set(prev).add(title))}
                   />
-                )
-              )}
+                )}
               <MessageList
                 messages={messages}
-                users={state.users}
                 myUserId={state.myUserId}
                 myNickname={state.myNickname}
                 firstUnreadMessageId={activeKey ? state.firstUnreadMessageId[activeKey] : undefined}
@@ -278,8 +226,8 @@ export function ChatScreen() {
         {active && !isCompact && (
           <MemberList
             members={members}
-            peerKeyWarnings={state.peerKeyWarnings}
-            onOpenFingerprint={(userId) => openFingerprint(userId, userId === state.myUserId)}
+            usersWithChangedKeys={state.usersWithChangedKeys}
+            onOpenKey={openKey}
           />
         )}
       </div>
@@ -289,26 +237,20 @@ export function ChatScreen() {
           <MemberList
             embedded
             members={members}
-            peerKeyWarnings={state.peerKeyWarnings}
-            onOpenFingerprint={(userId) => {
+            usersWithChangedKeys={state.usersWithChangedKeys}
+            onOpenKey={(userName) => {
               setShowMembers(false)
-              openFingerprint(userId, userId === state.myUserId)
+              openKey(userName)
             }}
           />
         </Modal>
       )}
 
-      {fingerprintTarget && (
-        <FingerprintDialog
-          userId={fingerprintTarget.userId}
-          userName={state.users[fingerprintTarget.userId]?.name ?? state.myNickname}
-          isSelf={fingerprintTarget.isSelf}
-          warned={!!state.peerKeyWarnings[fingerprintTarget.userId]}
-          onTrust={() => {
-            window.portochat.trustPeerKey(fingerprintTarget.userId)
-            dispatch({ type: 'TRUST_PEER', userId: fingerprintTarget.userId })
-          }}
-          onClose={() => setFingerprintTarget(null)}
+      {keyTarget && (
+        <KeyDialog
+          userName={keyTarget}
+          isSelf={keyTarget === state.myNickname}
+          onClose={() => setKeyTarget(null)}
         />
       )}
 

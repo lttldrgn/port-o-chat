@@ -4,26 +4,24 @@
 export interface UserDto {
   id: string
   name: string
-  host: string
-  e2eCapable: boolean
 }
 
 export interface ChatMessageDto {
   /** Client-generated, for React list keys — not a protocol field. */
   clientMessageId: string
   senderId: string
+  /** From the sender's signature, so the server can't make it up. */
+  senderName: string
   destinationId: string
   isChannel: boolean
   isAction: boolean
   message: string
   timestamp: number
-  e2e: boolean
-  decryptFailed: boolean
 }
 
 export interface ChannelDto {
   name: string
-  e2e: boolean
+  /** Empty if the server doesn't support topics. */
   creatorId: string
   topic: string
 }
@@ -67,25 +65,50 @@ export interface UserConnectionStatusEvent {
 export interface NameResultEvent {
   success: boolean
   name: string
+  /** Why the name was rejected, if not because it's in use. */
+  error?: string
 }
 
-export interface PasswordResultEvent {
-  success: boolean
+export interface ConnectResult {
+  /** False if the server needs another password. Only disconnecting and connecting again helps then. */
+  passwordAccepted: boolean
 }
 
 export interface ErrorEvent {
   message: string
 }
 
-export interface PeerKeyChangedEvent {
-  userId: string
-  oldFingerprint: string
-  newFingerprint: string
+/**
+ * How well a conversation is protected at the moment. There is none for a
+ * direct conversation without messages so far.
+ */
+export type EncryptionStatus =
+  /** Messages wait until the encrypted group is ready. */
+  | 'waiting'
+  | 'encrypted'
+  /** No messages can be sent, usually because of a changed key. */
+  | 'blocked'
+
+export interface EncryptionStatusDto {
+  /** Name of the channel or id of the user. */
+  destinationId: string
+  isChannel: boolean
+  status: EncryptionStatus
 }
 
-export interface ChannelKeyRotatedEvent {
-  channel: string
-  epoch: number
+/** What is known about the encryption keys of all conversations. Replaces the previous one. */
+export interface EncryptionStateEvent {
+  statuses: EncryptionStatusDto[]
+  /** Names of users that now have another key than the trusted one. */
+  usersWithChangedKeys: string[]
+}
+
+/** The keys of a user in hex. */
+export interface UserKeysDto {
+  /** The trusted key, null if there is none yet. */
+  known: string | null
+  /** Another key the user has now, null if there is none. */
+  changed: string | null
 }
 
 export interface HostStartResult {

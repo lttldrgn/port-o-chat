@@ -4,22 +4,20 @@ import type {
   AppConfig,
   ChannelDto,
   ChannelJoinPartEvent,
-  ChannelKeyRotatedEvent,
   ChannelTopicChangedEvent,
   ChatMessageDto,
   ConnectionStatusEvent,
+  EncryptionStateEvent,
   ErrorEvent,
   IdentityEvent,
   NameResultEvent,
-  PasswordResultEvent,
-  PeerKeyChangedEvent,
   SendMessageParams,
   UserConnectionStatusEvent,
   UserDto
 } from '@shared/protocolTypes'
 import { ChatController } from '@core/chatController'
-import { WebCryptoProvider } from './crypto/webCryptoProvider'
 import { getConfig, setConfig } from './config'
+import { createBrowserKeyStorage } from './keyStorage'
 import { openExternalLink, setUnreadBadge } from './platform'
 import { BrowserWsClient } from './wsClient'
 
@@ -51,7 +49,7 @@ export function createBrowserApi(): PortochatApi {
   }
 
   const chat = new ChatController({
-    crypto: new WebCryptoProvider(),
+    keyStorage: createBrowserKeyStorage(),
     createTransport: () => new BrowserWsClient(),
     emit
   })
@@ -77,12 +75,9 @@ export function createBrowserApi(): PortochatApi {
       return Promise.resolve()
     },
 
-    sendMessage: (params: SendMessageParams) => {
-      chat.sendMessage(params)
-      return Promise.resolve()
-    },
-    joinChannel: (name: string, e2e: boolean) => {
-      chat.joinChannel(name, e2e)
+    sendMessage: (params: SendMessageParams) => chat.sendMessage(params),
+    joinChannel: (name: string) => {
+      chat.joinChannel(name)
       return Promise.resolve()
     },
     partChannel: (name: string) => {
@@ -101,17 +96,9 @@ export function createBrowserApi(): PortochatApi {
       chat.setChannelTopic(channel, topic)
       return Promise.resolve()
     },
-    resetChannelKey: (channel: string) => {
-      chat.resetChannelKey(channel)
-      return Promise.resolve()
-    },
 
-    getFingerprint: (userId: string) => Promise.resolve(chat.getFingerprint(userId)),
-    getMyFingerprint: () => Promise.resolve(chat.getMyFingerprint()),
-    trustPeerKey: (userId: string) => {
-      chat.trustPeerKey(userId)
-      return Promise.resolve()
-    },
+    getUserKeys: (userName: string) => Promise.resolve(chat.getUserKeys(userName)),
+    acceptUserKey: (userName: string, key: string) => chat.acceptUserKey(userName, key),
 
     setUnreadBadge: (count: number) => {
       setUnreadBadge(count)
@@ -140,10 +127,8 @@ export function createBrowserApi(): PortochatApi {
     onUserConnectionStatus: (cb: (e: UserConnectionStatusEvent) => void) =>
       subscribe(IPC_EVENT.userConnectionStatus, cb),
     onNameResult: (cb: (e: NameResultEvent) => void) => subscribe(IPC_EVENT.nameResult, cb),
-    onPasswordResult: (cb: (e: PasswordResultEvent) => void) => subscribe(IPC_EVENT.passwordResult, cb),
     onError: (cb: (e: ErrorEvent) => void) => subscribe(IPC_EVENT.errorGeneric, cb),
-    onPeerKeyChanged: (cb: (e: PeerKeyChangedEvent) => void) => subscribe(IPC_EVENT.peerKeyChanged, cb),
-    onChannelKeyRotated: (cb: (e: ChannelKeyRotatedEvent) => void) =>
-      subscribe(IPC_EVENT.channelKeyRotated, cb)
+    onEncryptionState: (cb: (e: EncryptionStateEvent) => void) =>
+      subscribe(IPC_EVENT.encryptionState, cb)
   }
 }

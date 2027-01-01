@@ -72,16 +72,6 @@
   white-space: pre-wrap;
 }
 
-.undecryptable {
-  font-style: italic;
-  color: var(--text-muted);
-}
-
-.lockGlyph {
-  font-size: 11px;
-  opacity: 0.7;
-}
-
 .groupedMessage {
   position: relative;
   padding: 1px 8px 1px 52px;

@@ -12,9 +12,9 @@ function UnreadBadge({ count }: { count: number }) {
 }
 
 export function Sidebar({
-  onOpenFingerprint
+  onOpenKey
 }: {
-  onOpenFingerprint: (userId: string, isSelf: boolean) => void
+  onOpenKey: (userName: string) => void
 }) {
   const { state, dispatch } = useStore()
   const [showCreateChannel, setShowCreateChannel] = useState(false)
@@ -41,10 +41,9 @@ export function Sidebar({
   )
 
   function openChannel(name: string): void {
-    const channel = state.channels[name]
     const alreadyMember = state.channelMembers[name]?.includes(state.myUserId ?? '')
     if (!alreadyMember) {
-      window.portochat.joinChannel(name, channel?.e2e ?? false)
+      window.portochat.joinChannel(name)
     }
     dispatch({ type: 'OPEN_CONVERSATION', ref: { type: 'channel', name } })
   }
@@ -53,8 +52,8 @@ export function Sidebar({
     dispatch({ type: 'OPEN_CONVERSATION', ref: { type: 'dm', userId } })
   }
 
-  function createChannel(name: string, e2e: boolean): void {
-    window.portochat.joinChannel(name, e2e)
+  function createChannel(name: string): void {
+    window.portochat.joinChannel(name)
     dispatch({ type: 'OPEN_CONVERSATION', ref: { type: 'channel', name } })
   }
 
@@ -90,7 +89,6 @@ export function Sidebar({
               onClick={() => openChannel(name)}
             >
               {isMember && <span className={styles.joinedDot} title="You're in this channel" />}
-              {state.channels[name]?.e2e && <span className={styles.lockIcon}>🔒</span>}
               <span className={styles.itemTextGroup}>
                 <span className={styles.itemName}>{name}</span>
                 {topic && <span className={styles.itemTopic}>{topic}</span>}
@@ -112,7 +110,7 @@ export function Sidebar({
           const ref: ConversationRef = { type: 'dm', userId: user.id }
           const key = conversationKey(ref)
           const active = activeKey === key
-          const warned = !!state.peerKeyWarnings[user.id]
+          const warned = state.usersWithChangedKeys.includes(user.name)
           const unread = state.unreadCounts[key] ?? 0
           const offline = !!state.offlineUserIds[user.id]
           return (
@@ -128,8 +126,7 @@ export function Sidebar({
                 {user.name}
                 {offline && ' (disconnected)'}
               </span>
-              {warned && <span title="Key changed — unverified">⚠</span>}
-              {user.e2eCapable && !warned && <span className={styles.lockIcon}>🔒</span>}
+              {warned && <span title="This user's encryption key has changed">⚠</span>}
               <UnreadBadge count={unread} />
             </button>
           )
@@ -169,8 +166,8 @@ export function Sidebar({
         </div>
         <button
           className={styles.iconButton}
-          title="My safety number"
-          onClick={() => state.myUserId && onOpenFingerprint(state.myUserId, true)}
+          title="Your encryption key"
+          onClick={() => onOpenKey(state.myNickname)}
         >
           🔑
         </button>

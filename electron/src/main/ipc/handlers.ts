@@ -1,13 +1,19 @@
 import { join } from 'node:path'
 import { app, BrowserWindow, ipcMain, nativeImage, shell } from 'electron'
 import { IPC_INVOKE, IPC_EVENT } from '@shared/ipc-contract'
-import type { AppConfig, HostStartResult, SendMessageParams } from '@shared/protocolTypes'
+import type {
+  AppConfig,
+  ConnectResult,
+  HostStartResult,
+  SendMessageParams,
+  UserKeysDto
+} from '@shared/protocolTypes'
 import { ChatController } from '@core/chatController'
-import { NodeCryptoProvider } from '../crypto/nodeCryptoProvider'
+import { FileKeyStorage } from '../config/keyStorage'
 import { loadConfig, saveConfigPatch } from '../config/settings'
 import { HostServer } from '../net/hostServer'
 import { getLanIPv4Addresses } from '../net/lanAddresses'
-import { WsClient } from '../net/wsClient'
+import { TcpClient } from '../net/tcpClient'
 import { solidCircleDot } from '../util/badgeIcon'
 
 // out/main/index.js (this bundled file) sits alongside out/web/ once
@@ -17,12 +23,11 @@ const WEB_ROOT = join(__dirname, '../web')
 
 /**
  * Thin Electron-specific adapter: the BrowserWindow/IPC bridge, the
- * host-mode TCP server, and OS integration (taskbar badge, external link
- * opening). All chat/E2E policy lives in ChatController (src/core), shared
- * with the future browser build — this class just wires it to IPC instead
- * of an in-page event bus, and injects a Node-crypto-backed CryptoProvider
- * and TcpClient transport (see PORTING-NOTES.md; the client transport is
- * switching to WebSocket in a later stage of this work).
+ * host-mode server, and OS integration (taskbar badge, external link
+ * opening). All chat and encryption policy lives in ChatController
+ * (src/core), shared with the browser build — this class just wires it to
+ * IPC instead of an in-page event bus. It always connects over TCP, which
+ * works for servers of this app and of the Java app.
  */
 export class SessionController {
   private window: BrowserWindow | null = null
@@ -30,8 +35,8 @@ export class SessionController {
   private overlayIconCache = new Map<number, Electron.NativeImage>()
 
   private readonly chat = new ChatController({
-    crypto: new NodeCryptoProvider(),
-    createTransport: () => new WsClient(),
+    keyStorage: new FileKeyStorage(join(app.getPath('userData'), 'keys')),
+    createTransport: () => new TcpClient(),
     emit: (channel, payload) => this.send(channel, payload)
   })
 
@@ -82,8 +87,8 @@ export class SessionController {
 
   // ---- client ---------------------------------------------------------------
 
-  async clientConnect(host: string, port: number, password: string): Promise<void> {
-    await this.chat.connect(host, port, password)
+  async clientConnect(host: string, port: number, password: string): Promise<ConnectResult> {
+    return this.chat.connect(host, port, password)
   }
 
   clientDisconnect(): void {
@@ -92,12 +97,12 @@ export class SessionController {
     this.hostServer = null
   }
 
-  sendMessage(params: SendMessageParams): void {
-    this.chat.sendMessage(params)
+  async sendMessage(params: SendMessageParams): Promise<void> {
+    await this.chat.sendMessage(params)
   }
 
-  joinChannel(name: string, e2e: boolean): void {
-    this.chat.joinChannel(name, e2e)
+  joinChannel(name: string): void {
+    this.chat.joinChannel(name)
   }
 
   partChannel(name: string): void {
@@ -116,20 +121,12 @@ export class SessionController {
     this.chat.setChannelTopic(channel, topic)
   }
 
-  resetChannelKey(channel: string): void {
-    this.chat.resetChannelKey(channel)
+  getUserKeys(userName: string): UserKeysDto {
+    return this.chat.getUserKeys(userName)
   }
 
-  getFingerprint(userId: string): string | null {
-    return this.chat.getFingerprint(userId)
-  }
-
-  getMyFingerprint(): string | null {
-    return this.chat.getMyFingerprint()
-  }
-
-  trustPeerKey(userId: string): void {
-    this.chat.trustPeerKey(userId)
+  acceptUserKey(userName: string, key: string): Promise<boolean> {
+    return this.chat.acceptUserKey(userName, key)
   }
 
   // ---- window/OS integration ------------------------------------------------
@@ -187,20 +184,18 @@ export function registerIpcHandlers(controller: SessionController): void {
   ipcMain.handle(IPC_INVOKE.sendMessage, (_e, params: SendMessageParams) =>
     controller.sendMessage(params)
   )
-  ipcMain.handle(IPC_INVOKE.joinChannel, (_e, name: string, e2e: boolean) =>
-    controller.joinChannel(name, e2e)
-  )
+  ipcMain.handle(IPC_INVOKE.joinChannel, (_e, name: string) => controller.joinChannel(name))
   ipcMain.handle(IPC_INVOKE.partChannel, (_e, name: string) => controller.partChannel(name))
   ipcMain.handle(IPC_INVOKE.requestChannelList, () => controller.requestChannelList())
   ipcMain.handle(IPC_INVOKE.setNickname, (_e, name: string) => controller.setNickname(name))
   ipcMain.handle(IPC_INVOKE.setChannelTopic, (_e, channel: string, topic: string) =>
     controller.setChannelTopic(channel, topic)
   )
-  ipcMain.handle(IPC_INVOKE.resetChannelKey, (_e, channel: string) => controller.resetChannelKey(channel))
 
-  ipcMain.handle(IPC_INVOKE.getFingerprint, (_e, userId: string) => controller.getFingerprint(userId))
-  ipcMain.handle(IPC_INVOKE.getMyFingerprint, () => controller.getMyFingerprint())
-  ipcMain.handle(IPC_INVOKE.trustPeerKey, (_e, userId: string) => controller.trustPeerKey(userId))
+  ipcMain.handle(IPC_INVOKE.getUserKeys, (_e, userName: string) => controller.getUserKeys(userName))
+  ipcMain.handle(IPC_INVOKE.acceptUserKey, (_e, userName: string, key: string) =>
+    controller.acceptUserKey(userName, key)
+  )
 
   ipcMain.handle(IPC_INVOKE.setUnreadBadge, (_e, count: number) => controller.setUnreadBadge(count))
   ipcMain.handle(IPC_INVOKE.openExternalLink, (_e, url: string) => controller.openExternalLink(url))

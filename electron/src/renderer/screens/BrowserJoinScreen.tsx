@@ -11,14 +11,7 @@ import styles from './AuthLayout.module.css'
  *
  * On mount, it silently probes the server with an empty password before
  * showing anything — most servers have none set, so this skips the
- * password prompt entirely for the common case. The prompt only appears if
- * that probe actually comes back IncorrectPassword, i.e. the server really
- * does require one.
- *
- * Can't just react to global passwordError state the way the desktop form
- * does, since that alone can't distinguish "no response yet" from
- * "succeeded" — it sets up its own one-shot listener for the server's
- * verdict instead, both for the silent probe and for a manual retry.
+ * password prompt entirely for the common case.
  */
 export function BrowserJoinScreen() {
   const { state, dispatch } = useStore()
@@ -30,47 +23,40 @@ export function BrowserJoinScreen() {
 
   useEffect(() => {
     let cancelled = false
-    void attemptPassword('', { silent: true })
+    void attemptPassword('', true, () => cancelled)
     return () => {
       cancelled = true
     }
-
-    async function attemptPassword(attempt: string, opts: { silent: boolean }): Promise<void> {
-      if (!opts.silent) {
-        setBusy(true)
-        setError(null)
-      }
-      const { lastHost, lastPort } = await window.portochat.getConfig()
-      const host = lastHost ?? ''
-      const port = lastPort ?? 0
-      try {
-        await window.portochat.clientConnect(host, port, attempt)
-      } catch (err) {
-        if (cancelled) return
-        setError(err instanceof Error ? err.message : 'Could not connect.')
-        setStep('password')
-        setBusy(false)
-        return
-      }
-      const unsubscribe = window.portochat.onPasswordResult((result) => {
-        unsubscribe()
-        if (cancelled) return
-        setBusy(false)
-        if (result.success) {
-          dispatch({ type: 'SET_CONNECTION_INFO', host, port, password: attempt })
-          setStep('nickname')
-        } else {
-          // The silent blank-password probe came back rejected — this
-          // server genuinely requires one, so *now* ask for it.
-          if (opts.silent) setError(null)
-          else setError('Incorrect password.')
-          setStep('password')
-        }
-      })
-    }
-    // handlePasswordSubmit below reuses this same logic non-silently.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  async function attemptPassword(
+    attempt: string,
+    silent: boolean,
+    isCancelled: () => boolean = () => false
+  ): Promise<void> {
+    setBusy(true)
+    setError(null)
+    const { lastHost, lastPort } = await window.portochat.getConfig()
+    const host = lastHost ?? ''
+    const port = lastPort ?? 0
+    try {
+      const { passwordAccepted } = await window.portochat.clientConnect(host, port, attempt)
+      if (isCancelled()) return
+      if (passwordAccepted) {
+        dispatch({ type: 'SET_CONNECTION_INFO', host, port, password: attempt })
+        setStep('nickname')
+      } else {
+        if (!silent) setError('Incorrect password.')
+        setStep('password')
+      }
+    } catch (err) {
+      if (isCancelled()) return
+      setError(err instanceof Error ? err.message : 'Could not connect.')
+      setStep('password')
+    }
+    setBusy(false)
+  }
 
   // Surfaces a nickname-in-use rejection back onto this screen — a
   // successful WS connect doesn't mean the server accepted the nickname.
@@ -81,29 +67,8 @@ export function BrowserJoinScreen() {
     }
   }, [state.nameError, busy, step])
 
-  async function handlePasswordSubmit(): Promise<void> {
-    setBusy(true)
-    setError(null)
-    const { lastHost, lastPort } = await window.portochat.getConfig()
-    const host = lastHost ?? ''
-    const port = lastPort ?? 0
-    try {
-      await window.portochat.clientConnect(host, port, password)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not connect.')
-      setBusy(false)
-      return
-    }
-    const unsubscribe = window.portochat.onPasswordResult((result) => {
-      unsubscribe()
-      setBusy(false)
-      if (result.success) {
-        dispatch({ type: 'SET_CONNECTION_INFO', host, port, password })
-        setStep('nickname')
-      } else {
-        setError('Incorrect password.')
-      }
-    })
+  function handlePasswordSubmit(): void {
+    void attemptPassword(password, false)
   }
 
   async function handleNicknameSubmit(): Promise<void> {
