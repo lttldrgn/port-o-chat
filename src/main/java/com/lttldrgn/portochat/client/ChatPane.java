@@ -62,7 +62,6 @@ import javax.swing.event.HyperlinkListener;
 import javax.swing.text.BadLocationException;
 import javax.swing.text.Element;
 import javax.swing.text.html.HTMLDocument;
-import javax.swing.text.html.HTMLEditorKit;
 import com.lttldrgn.portochat.client.mls.EncryptedChat;
 import com.lttldrgn.portochat.common.Settings;
 import com.lttldrgn.portochat.common.User;
@@ -243,7 +242,7 @@ public class ChatPane extends JPanel implements PropertyChangeListener {
     }
     
     private void initStyles(JTextPane viewPane) {
-        viewPane.setEditorKit(new HTMLEditorKit());
+        viewPane.setEditorKit(new WrappingHtmlEditorKit());
         
         htdoc = (HTMLDocument) viewPane.getStyledDocument();
         resetViewPane();
