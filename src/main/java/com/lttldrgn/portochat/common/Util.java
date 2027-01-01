@@ -16,8 +16,10 @@
  */
 package com.lttldrgn.portochat.common;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.time.format.FormatStyle;
 
 /**
  *
@@ -32,6 +34,9 @@ public class Util {
     public static final int MASK_8_BIT = 0xFF;
     private static final DateTimeFormatter TIMESTAMP_FORMAT =
             DateTimeFormatter.ofPattern("MMM-dd hh:mm.ssa");
+    private static final DateTimeFormatter DATE_FORMAT =
+            DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL);
+    private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("h:mm a");
 
     private Util() {
         // hide default constructor for utility class
@@ -46,6 +51,28 @@ public class Util {
 
     public static String getTimestamp() {
         return LocalDateTime.now().format(TIMESTAMP_FORMAT);
+    }
+
+    /**
+     * Formats a time without its date or seconds
+     *
+     * @param time The time to format
+     *
+     * @return The time of day
+     */
+    public static String formatTime(LocalDateTime time) {
+        return time.format(TIME_FORMAT);
+    }
+
+    /**
+     * Formats a date with its weekday, in the user's language
+     *
+     * @param date The date to format
+     *
+     * @return The full date
+     */
+    public static String formatDate(LocalDate date) {
+        return date.format(DATE_FORMAT);
     }
 
     public static byte[] concat(byte[] a, byte[] b) {
