@@ -8,14 +8,10 @@ buildscript {
 }
 plugins {
     id 'application'
-    id "com.google.protobuf" version "0.9.6"
+    id "com.google.protobuf" version "0.10.1"
 }
 
 version = '1.0'
-java {
-    sourceCompatibility = JavaVersion.VERSION_17
-    targetCompatibility = JavaVersion.VERSION_17
-}
 ext {
     mainClassName = "com.lttldrgn.portochat.client.ClientLauncher"
 }
@@ -27,36 +23,53 @@ repositories {
     mavenCentral()
 }
 dependencies {
-    implementation 'com.google.protobuf:protobuf-java:3.25.8'
+    implementation 'com.google.protobuf:protobuf-java:4.37.1'
+    implementation 'org.bouncycastle:bcmls-jdk18on:1.87'
+
+    testImplementation platform('org.junit:junit-bom:6.1.3')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+test {
+    useJUnitPlatform()
 }
 
 protobuf {
     // Configure the protoc executable
     protoc {
         // Download from repositories
-        artifact = 'com.google.protobuf:protoc:3.25.8'
+        artifact = 'com.google.protobuf:protoc:4.37.1'
     }
 }
 
-task fullJar(type: Jar) {
-	manifest {
-        attributes 'Implementation-Title': 'Gradle Jar File',
-            'Implementation-Version': archiveVersion,
-            'Main-Class': rootProject.ext.mainClassName
-    }
-    archiveBaseName = 'Port-O-Chat'
-    from { configurations.runtimeClasspath.collect { it.isDirectory() ? it : zipTree(it) }
-    } {
-//        exclude ""
-    }
-    with jar
+task serverStartScripts(type: CreateStartScripts) {
+    applicationName = 'port-o-chat-server'
+    mainClass = 'com.lttldrgn.portochat.server.ServerLauncher'
+    classpath = startScripts.classpath
+    outputDir = layout.buildDirectory.dir("serverScripts").get().asFile
 }
 
-task deploy(type: Copy, dependsOn:'build') {
-    from 'src/logging.properties'
-    from 'scripts'
-    from 'build/libs/'
-    into 'build/deploy/'
+// Point the start scripts at the logging.properties in the install directory.
+// Gradle escapes variables in defaultJvmOpts, so put APP_HOME in afterwards.
+tasks.withType(CreateStartScripts).configureEach {
+    defaultJvmOpts = ['-Djava.util.logging.config.file=__APP_HOME__/logging.properties']
+    doLast {
+        unixScript.text = unixScript.text.replace('__APP_HOME__', '\'"$APP_HOME"\'')
+        windowsScript.text = windowsScript.text.replace('__APP_HOME__', '%APP_HOME%')
+    }
+}
+
+distributions {
+    main {
+        contents {
+            from 'src/logging.properties'
+            from(serverStartScripts) {
+                into 'bin'
+                filePermissions { unix('755') }
+            }
+        }
+    }
 }
 
 task debug(type: JavaExec) {
@@ -78,6 +91,7 @@ task debugServer(type: JavaExec) {
 
 allprojects {
   tasks.withType(JavaCompile) {
+    options.release = 21
     options.compilerArgs << "-Xlint:unchecked" << "-Xlint:deprecation"
   }
-}
+}

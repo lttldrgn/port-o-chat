@@ -22,5 +22,16 @@ package com.lttldrgn.portochat.common;
  */
 public class Settings {
      public static final int DEFAULT_SERVER_PORT = 3456;
+     /**
+      * Version of the network protocol. Increase it with every change that
+      * older clients or servers can't handle.
+      */
+     public static final int PROTOCOL_VERSION = 2;
+     /** The most characters a user name can have */
+     public static final int MAX_USER_NAME_LENGTH = 24;
+     /** The most characters a channel name can have, including the leading # */
+     public static final int MAX_CHANNEL_NAME_LENGTH = 25;
+     /** The most characters a chat message can have */
+     public static final int MAX_MESSAGE_LENGTH = 2048;
      public static final String COMMAND_PREFIX = "/";
 }

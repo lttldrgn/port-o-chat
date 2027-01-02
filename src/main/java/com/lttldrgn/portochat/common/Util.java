@@ -16,8 +16,10 @@
  */
 package com.lttldrgn.portochat.common;
 
-import java.text.SimpleDateFormat;
-import java.util.Date;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.FormatStyle;
 
 /**
  *
@@ -30,8 +32,15 @@ public class Util {
     public static final int MASK_3_BIT = 0x7;
     public static final int MASK_4_BIT = 0xF;
     public static final int MASK_8_BIT = 0xFF;
-    private static final SimpleDateFormat formatDate =
-            new SimpleDateFormat("MMM-dd hh:mm.ssa");
+    private static final DateTimeFormatter TIMESTAMP_FORMAT =
+            DateTimeFormatter.ofPattern("MMM-dd hh:mm.ssa");
+    private static final DateTimeFormatter DATE_FORMAT =
+            DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL);
+    private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("h:mm a");
+
+    private Util() {
+        // hide default constructor for utility class
+    }
 
     public static int getBitValue(int value, int bitStart, int bitMask) {
         if (bitStart > 0) {
@@ -41,31 +50,58 @@ public class Util {
     }
 
     public static String getTimestamp() {
-        Date currentDate = new Date();
-        return formatDate.format(currentDate);
+        return LocalDateTime.now().format(TIMESTAMP_FORMAT);
     }
 
-    public static String byteArrayToHexString(byte[] data) {
-        StringBuilder sb = new StringBuilder(data.length * 2);
-        for (int i = 0; i < data.length; i++) {
-            if ((i % 24) == 0) {
-                sb.append("\n\t");
-            }
-            int v = data[i] & 0xff;
-            if (v < 16) {
-                sb.append('0');
-            }
-            sb.append(Integer.toHexString(v));
-            sb.append(" ");
-        }
-        return sb.toString().toUpperCase();
+    /**
+     * Formats a time without its date or seconds
+     *
+     * @param time The time to format
+     *
+     * @return The time of day
+     */
+    public static String formatTime(LocalDateTime time) {
+        return time.format(TIME_FORMAT);
     }
 
-    public static byte[] concat(byte[] A, byte[] B) {
-        byte[] C = new byte[A.length + B.length];
-        System.arraycopy(A, 0, C, 0, A.length);
-        System.arraycopy(B, 0, C, A.length, B.length);
+    /**
+     * Formats a date with its weekday, in the user's language
+     *
+     * @param date The date to format
+     *
+     * @return The full date
+     */
+    public static String formatDate(LocalDate date) {
+        return date.format(DATE_FORMAT);
+    }
 
-        return C;
+    public static byte[] concat(byte[] a, byte[] b) {
+        byte[] c = new byte[a.length + b.length];
+        System.arraycopy(a, 0, c, 0, a.length);
+        System.arraycopy(b, 0, c, a.length, b.length);
+
+        return c;
+    }
+
+    /**
+     * Checks the length of a user name
+     *
+     * @param name The name to check
+     *
+     * @return true if the name isn't empty or too long
+     */
+    public static boolean isValidUserName(String name) {
+        return !name.isEmpty() && name.length() <= Settings.MAX_USER_NAME_LENGTH;
+    }
+
+    /**
+     * Checks the length of a channel name
+     *
+     * @param name The name to check, including the leading #
+     *
+     * @return true if the name isn't empty or too long
+     */
+    public static boolean isValidChannelName(String name) {
+        return !name.isEmpty() && name.length() <= Settings.MAX_CHANNEL_NAME_LENGTH;
     }
 }

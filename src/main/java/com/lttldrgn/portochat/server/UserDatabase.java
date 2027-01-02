@@ -36,71 +36,72 @@ public class UserDatabase {
 
     private static final Logger logger = Logger.getLogger(UserDatabase.class.getName());
     private static UserDatabase instance = null;
-    private final Map<User, Socket> userMap = new ConcurrentHashMap<>();;
-    private final Map<Socket, User> socketMap = new ConcurrentHashMap<>();;
+    private final Map<User, Socket> userMap = new ConcurrentHashMap<>();
+    private final Map<Socket, User> socketMap = new ConcurrentHashMap<>();
     private final Map<Socket, Boolean> socketEncryptionMap = new ConcurrentHashMap<>();
-    
+
     /**
      * Private constructor.
      */
     private UserDatabase() {
 
     }
-    
+
     /**
      * Method to get the instance of this singleton.
      * 
      * @return UserDatabase
      */
-    public synchronized static UserDatabase getInstance() {
+    public static synchronized UserDatabase getInstance() {
         if (instance == null) {
             instance = new UserDatabase();
         }
         return instance;
     }
-    
+
     public boolean addConnection(Socket socket) {
         boolean success = false;
-        
+
         if (!socketMap.containsKey(socket)) {
             User user = new User();
             user.setHost(socket.getInetAddress().getHostName());
+            // start the stale client timeout from when the connection is made
+            user.setLastSeen(System.currentTimeMillis());
             socketEncryptionMap.put(socket, false); // not encrypted initially
 
             socketMap.put(socket, user);
-            logger.log(Level.INFO, "{0} has connected", 
-                    new Object[]{user});
+            logger.log(Level.INFO, "{0} has connected",
+                    new Object[] { user });
             success = true;
         }
-        
+
         return success;
     }
+
     /**
      * Adds a user to the database
      * 
      * @param userName user name to add
-     * @param socket the user's socket. 
+     * @param socket the user's socket.
      * 
      * @return true if successful
      */
     public boolean addUser(String userName, Socket socket) {
         boolean success = false;
-        
-        User user = socketMap.get(socket);
-        if (user != null) {
-            if (!userNameInUse(userName)) {
-                user.setName(userName);
 
-                userMap.put(user, socket);
-                logger.log(Level.INFO, "{0} has registered", 
-                        new Object[]{user});
-                success = true;
-            }
+        User user = socketMap.get(socket);
+        if (user != null && !userNameInUse(userName)) {
+            user.setName(userName);
+
+            userMap.put(user, socket);
+            logger.log(Level.INFO, "{0} has registered",
+                    new Object[] { user });
+            success = true;
         }
-        
+
         return success;
     }
-    
+
     /**
      * Renames a user in the database.
      * 
@@ -111,64 +112,73 @@ public class UserDatabase {
      */
     public boolean renameUser(User user, String newUserName) {
         boolean success = false;
-        
-        if (userMap.containsKey(user)) {
-            
-            // Check if the username is in use
-            if (!userNameInUse(newUserName)) {
-                String oldUserName = user.getName();
-                user.setName(newUserName);
-                logger.log(Level.INFO, "{0} is now known as {1}", 
-                        new Object[]{oldUserName, newUserName});
-                success = true;
-            }
+
+        if (userMap.containsKey(user) && !userNameInUse(newUserName)) {
+            String oldUserName = user.getName();
+            user.setName(newUserName);
+            logger.log(Level.INFO, "{0} is now known as {1}",
+                    new Object[] { oldUserName, newUserName });
+            success = true;
         }
-        
+
         return success;
     }
-    
+
     /**
      * Removes a user from the database
      * 
      * @param user the user to be removed
      * 
-     * @return true if successful
+     * @return true if the user had registered a user name and was removed
      */
     public boolean removeUser(User user) {
-        
+
         boolean success = false;
-        
+
         if (userMap.containsKey(user)) {
             Socket userSocket = getSocketForUser(user);
             userMap.remove(user);
-            socketMap.remove(userSocket);
+            // The stored user has the host, which the given one may not
+            User storedUser = socketMap.remove(userSocket);
             socketEncryptionMap.remove(userSocket);
-            logger.log(Level.INFO, "{0} has been removed", 
-                    new Object[]{user});
+            logger.log(Level.INFO, "{0} has been removed",
+                    new Object[] { storedUser });
             success = true;
+        } else {
+            // Connection that never registered a user name
+            for (Map.Entry<Socket, User> entry : socketMap.entrySet()) {
+                if (entry.getValue().equals(user)) {
+                    socketMap.remove(entry.getKey());
+                    socketEncryptionMap.remove(entry.getKey());
+                    logger.log(Level.INFO, "Unregistered connection {0} has been removed",
+                            new Object[] { entry.getValue() });
+                    break;
+                }
+            }
         }
-        
+
         return success;
     }
-    
+
     /**
      * Used to see if a user name is in use
+     * 
      * @param userName
      * @return true if the user name is in use
      */
     public boolean userNameInUse(String userName) {
         boolean inUse = false;
-        
+
         for (User user : userMap.keySet()) {
             if (user.getName().equals(userName)) {
                 inUse = true;
                 break;
             }
         }
-        
+
         return inUse;
     }
-    
+
     /**
      * Returns the socket associated with the User
      * 
@@ -179,7 +189,7 @@ public class UserDatabase {
     public Socket getSocketForUser(User user) {
         return userMap.get(user);
     }
-    
+
     /**
      * Returns the user's socket
      * 
@@ -189,10 +199,11 @@ public class UserDatabase {
      */
     public Socket getSocketForUser(String userName) {
         Socket socket = null;
-        
-        for (User user : userMap.keySet()) {
+
+        for (Map.Entry<User, Socket> entry : userMap.entrySet()) {
+            User user = entry.getKey();
             if (user.getName().equals(userName)) {
-                socket = userMap.get(user);
+                socket = entry.getValue();
                 break;
             }
         }
@@ -202,9 +213,10 @@ public class UserDatabase {
     public Socket getSocketByUserId(String userId) {
         Socket socket = null;
 
-        for (User user : userMap.keySet()) {
+        for (Map.Entry<User, Socket> entry : userMap.entrySet()) {
+            User user = entry.getKey();
             if (user.getId().equals(userId)) {
-                socket = userMap.get(user);
+                socket = entry.getValue();
                 break;
             }
         }
@@ -221,21 +233,11 @@ public class UserDatabase {
     public User getUserOfSocket(Socket socket) {
         return socketMap.get(socket);
     }
-    
-    /**
-     * Returns the address of the user
-     * 
-     * @param user
-     * @return The address of the user
-     */
-    public String getAddressOfUserName(User user) {
-        return userMap.get(user).getInetAddress().getHostName();
-    }
 
     /**
      * Returns the whole userlist as User objects
      * 
-     * @return Copy of the user list 
+     * @return Copy of the user list
      */
     public List<User> getUserList() {
         return new ArrayList<>(userMap.keySet());
@@ -249,18 +251,22 @@ public class UserDatabase {
     public List<Socket> getSocketList() {
         return new ArrayList<>(socketMap.keySet());
     }
-    
+
     /**
      * Returns the socket list of the specified users
      * 
      * @param userList The user list
      * 
-     * @return List of sockets corresponding to the lists of users
+     * @return List of sockets corresponding to the lists of users. Users
+     *          without a registered socket are left out.
      */
     public List<Socket> getSocketListByUsers(List<User> userList) {
         List<Socket> socketList = new ArrayList<>();
         for (User user : userList) {
-            socketList.add(UserDatabase.this.getSocketForUser(user));
+            Socket socket = getSocketForUser(user);
+            if (socket != null) {
+                socketList.add(socket);
+            }
         }
         return socketList;
     }
@@ -282,13 +288,15 @@ public class UserDatabase {
     public void setSocketIsEncrypted(Socket socket, boolean isEncrypted) {
         socketEncryptionMap.put(socket, isEncrypted);
     }
-    
+
     public boolean isSocketEncrypted(Socket socket) {
-        return socketEncryptionMap.get(socket);
+        // socket is no longer in the map if the user disconnected
+        return Boolean.TRUE.equals(socketEncryptionMap.get(socket));
     }
-    
+
     /**
      * Get the secret key associated with the socket object
+     * 
      * @param socket
      * @return Key of the socket/user or null if not found
      */

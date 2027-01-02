@@ -74,10 +74,55 @@ public interface ServerDataListener {
      * @param success True if connection was successful to the server
      */
     public void handleServerConnection(String username, boolean success);
+
+    /**
+     * This method is called when the server rejects the user name because it is
+     * empty or too long
+     */
+    public void userNameInvalid();
     
     /**
      * Notification from the server when a message is sent to a user that does not exist
      * @param username Name of the message recipient
      */
     public void userDoesNotExist(String username);
+
+    /**
+     * Notification from the server when a message is sent to a channel that does not exist
+     * @param channel Name of the channel the message was sent to
+     */
+    public void channelDoesNotExist(String channel);
+
+    /**
+     * This method is called when a user has another encryption key than before,
+     * so it could be somebody else. Encrypted chat with the user is blocked.
+     * @param username Name of the user
+     */
+    public void userNotTrusted(String username);
+
+    /**
+     * This method is called when the encryption status of any conversation may
+     * have changed
+     */
+    public void encryptionStatusChanged();
+
+    /**
+     * This method is called when this user's encryption key can't be loaded.
+     * No messages can be sent or received.
+     */
+    public void encryptionUnavailable();
+
+    /**
+     * This method is called when the server uses another protocol version, so
+     * this client can't log in to it
+     * @param connection The connection to the server
+     */
+    public void incompatibleServer(ServerConnection connection);
+
+    /**
+     * This method is called when the connection to the server has closed, for
+     * example because the server shut down or the network dropped.
+     * @param connection The connection that closed
+     */
+    public void serverConnectionLost(ServerConnection connection);
 }

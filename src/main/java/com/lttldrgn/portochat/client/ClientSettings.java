@@ -16,10 +16,14 @@
  */
 package com.lttldrgn.portochat.client;
 
+import java.nio.file.Path;
+
 /**
  *
  * @author Brandon
  */
 public class ClientSettings {
     public static final int DEFAULT_SERVER_PORT = 3456;
+    /** Where the client keeps its encryption keys */
+    public static final Path DIRECTORY = Path.of(System.getProperty("user.home"), ".port-o-chat");
 }

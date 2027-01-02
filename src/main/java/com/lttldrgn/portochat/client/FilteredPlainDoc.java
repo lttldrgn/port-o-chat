@@ -41,7 +41,7 @@ public class FilteredPlainDoc extends PlainDocument {
         }
         
         private boolean containsValidChars(String str) {
-            return acceptedPattern == null ? true : Pattern.matches(acceptedPattern, str);
+            return acceptedPattern == null || Pattern.matches(acceptedPattern, str);
         }
         
         private boolean lengthIsValid(String str) {

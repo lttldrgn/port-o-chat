@@ -30,7 +30,7 @@ import com.lttldrgn.portochat.common.network.handler.ChatHandler;
  * @author Brandon
  */
 public class ServerConnectionHandler extends ConnectionHandler {
-    private final static Logger logger = Logger.getLogger(ServerConnectionHandler.class.getName());
+    private static final Logger logger = Logger.getLogger(ServerConnectionHandler.class.getName());
     private ServerSocket serverSocket = null;
     private AcceptThread acceptThread = null;
     private volatile boolean listening = false;
@@ -50,6 +50,8 @@ public class ServerConnectionHandler extends ConnectionHandler {
      */
     public boolean bind(int port) throws IOException {
         serverSocket = new ServerSocket(port);
+        // set before starting the thread so an immediate shutdown isn't undone
+        listening = true;
         acceptThread = new AcceptThread();
         acceptThread.start();
 
@@ -67,7 +69,6 @@ public class ServerConnectionHandler extends ConnectionHandler {
             listening = false;
         }
         super.cleanup();
-        // TODO: Should listeners be cleared also?
     }
     
     /*
@@ -81,8 +82,6 @@ public class ServerConnectionHandler extends ConnectionHandler {
 
         @Override
         public void run() {
-            listening = true;
-
             while (listening) {
                 try {
                     Socket socket = serverSocket.accept();
@@ -95,8 +94,15 @@ public class ServerConnectionHandler extends ConnectionHandler {
                     userDatabase.addHandler(socket, chatHandler);
 
                     startProcessingThreads(socket);
+                    if (!listening) {
+                        // The server shut down while this client was being
+                        // accepted, so cleanup may have missed it
+                        disconnect();
+                    }
                 } catch (SocketException ex) {
-                    logger.log(Level.INFO, "Server Socket closed", ex);
+                    if (listening) {
+                        logger.log(Level.INFO, "Server Socket closed unexpectedly", ex);
+                    }
                 } catch (IOException ex) {
                     logger.log(Level.SEVERE, "Unable to accept client", ex);
                 }

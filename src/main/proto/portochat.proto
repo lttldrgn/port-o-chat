@@ -15,7 +15,9 @@ message StringList {
 message UserData {
     string id = 1;
     string name = 2;
-    string host = 3;
+    // Was the user's host, which other clients must not see
+    reserved 3;
+    reserved "host";
 }
 message PortoChatMessage {
     string originatorId = 1;
@@ -29,21 +31,132 @@ message PortoChatMessage {
         Request request = 8;
         Response response = 9;
         UserList userList = 10;
+        Hello hello = 11;
+        KeyPackageUpload keyPackageUpload = 12;
+        KeyPackageRequest keyPackageRequest = 13;
+        OpenDirectGroup openDirectGroup = 14;
+        CreateGroup createGroup = 15;
+        MembershipRequest membershipRequest = 16;
+        GroupCommit groupCommit = 17;
+        CommitResult commitResult = 18;
+        GroupWelcome groupWelcome = 19;
+        RejoinGroup rejoinGroup = 20;
     }
+}
+
+// First message in both directions. The server answers a client's Hello with
+// its own, or with an IncompatibleVersion error.
+message Hello {
+    uint32 protocolVersion = 1;
 }
 
 message ChatMessage {
     string senderId = 1;
     string destinationId = 2;
     bool isChannel = 3;
-    string message = 4;
-    bool isAction = 5;
+    // Were the plain text and isAction, which the server must not see
+    reserved 4, 5;
+    bytes groupId = 6;
+    // A ChatContent encrypted for the members of the group
+    bytes encryptedContent = 7;
+}
+
+// The part of a chat message that only the group members can read
+message ChatContent {
+    string text = 1;
+    bool isAction = 2;
+}
+
+// End-to-end encryption (MLS, RFC 9420). Every channel and every direct
+// conversation is a group. The server picks the group ids and decides the order
+// of commits, but can't read the MLS data it passes on.
+
+// Client to server: single use key packages for adding this client to groups
+message KeyPackageUpload {
+    repeated bytes keyPackages = 1;
+}
+
+// Server to client: the server is running out of this client's key packages
+message KeyPackageRequest {
+    uint32 count = 1;
+}
+
+// Client to server: start an encrypted conversation with a user
+message OpenDirectGroup {
+    string userId = 1;
+}
+
+// What a group is used for
+message GroupTarget {
+    oneof Target {
+        string channel = 1;
+        string userId = 2; // the other user in a direct conversation
+    }
+}
+
+// Client to server: this client can't follow the group any more, for example
+// because a commit failed. The server has it removed and added again.
+message RejoinGroup {
+    bytes groupId = 1;
+}
+
+// Server to client: create the group as its first member. Replaces any earlier
+// group for the same target, like GroupWelcome does.
+message CreateGroup {
+    bytes groupId = 1;
+    GroupTarget target = 2;
+}
+
+// Server to a group member: make a commit that adds or removes a user. Replaces
+// any earlier request for the group that hasn't been answered by a CommitResult.
+message MembershipRequest {
+    bytes groupId = 1;
+    uint64 requestId = 4;
+    oneof Change {
+        MemberAdd add = 2;
+        MemberRemove remove = 3;
+    }
+}
+message MemberAdd {
+    string userName = 1;
+    bytes keyPackage = 2;
+}
+message MemberRemove {
+    string userName = 1;
+}
+
+// Client to server, which passes it on to the other members. The welcome is
+// only set towards the server.
+message GroupCommit {
+    bytes groupId = 1;
+    uint64 epoch = 2; // the epoch the commit was made in
+    bytes commit = 3;
+    bytes welcome = 4;
+    uint64 requestId = 5; // only set towards the server
+}
+
+// Server to the client that made a commit
+message CommitResult {
+    bytes groupId = 1;
+    uint64 epoch = 2; // the epoch the commit was made in
+    bool accepted = 3;
+    uint64 requestId = 4;
+}
+
+// Server to a client that was added to a group
+message GroupWelcome {
+    bytes groupId = 1;
+    GroupTarget target = 2;
+    bytes welcome = 3;
 }
 
 message ErrorMessage {
     enum ErrorType {
         UserNameInUse = 0;
         ChannelDoesNotExist = 1;
+        IncompatibleVersion = 2;
+        InvalidUserName = 3;
+        InvalidChannelName = 4;
     }
     ErrorType errorType = 1;
     string additionalMessage = 2;
@@ -120,6 +233,7 @@ message UserDoesNotExist {
 
 message UserNameSet {
     string name = 1;
+    string id = 2;
 }
 
 message Ping {

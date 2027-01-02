@@ -16,9 +16,6 @@
  */
 package com.lttldrgn.portochat.common;
 
-import java.io.DataInputStream;
-import java.io.DataOutputStream;
-import java.io.IOException;
 import java.security.PublicKey;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -32,13 +29,19 @@ import java.util.UUID;
  * @author Mike
  */
 public class User {
+    /** Whether a client's protocol version has been checked */
+    public enum VersionCheck { WAITING, ACCEPTED, REJECTED }
+
     private String id;
     private String name = null;
     private String host = null;
-    private long lastSeen;
+    // written by the client's thread and read by the server's ping timer
+    private volatile long lastSeen;
     private SecretKey secretKey = null;
     private PublicKey clientPublicKey = null;
     private List<BufferHandler> handlers = null;
+    // only used by the client's own thread
+    private VersionCheck versionCheck = VersionCheck.WAITING;
     
     /**
      * User constructor
@@ -57,7 +60,9 @@ public class User {
     }
 
     /**
-     * @return Returns the user's host
+     * Gets the user's host, which the server never sends to clients
+     *
+     * @return The user's host, or null if it isn't known
      */
     public String getHost() {
         return host;
@@ -104,6 +109,24 @@ public class User {
         this.clientPublicKey = clientPublicKey;
     }
 
+    /**
+     * Gets whether the client's protocol version has been checked
+     *
+     * @return The result of the check
+     */
+    public VersionCheck getVersionCheck() {
+        return versionCheck;
+    }
+
+    /**
+     * Sets the result of checking the client's protocol version
+     *
+     * @param versionCheck The result of the check
+     */
+    public void setVersionCheck(VersionCheck versionCheck) {
+        this.versionCheck = versionCheck;
+    }
+
     public long getLastSeen() {
         return lastSeen;
     }
@@ -139,30 +162,19 @@ public class User {
         if (getClass() != obj.getClass()) {
             return false;
         }
+        // Identity is the id only; name and host can change while the user
+        // is a key in the server's hash maps
         final User other = (User) obj;
-        if (!Objects.equals(this.id, other.id)) {
-            return false;
-        }
-        if (!Objects.equals(this.name, other.name)) {
-            return false;
-        }
-        if (!Objects.equals(this.host, other.host)) {
-            return false;
-        }
-        return true;
+        return Objects.equals(this.id, other.id);
     }
 
     @Override
     public int hashCode() {
-        int hash = 3;
-        hash = 29 * hash + Objects.hashCode(this.id);
-        hash = 29 * hash + Objects.hashCode(this.name);
-        hash = 29 * hash + Objects.hashCode(this.host);
-        return hash;
+        return Objects.hashCode(this.id);
     }
 
     @Override
     public String toString() {
-        return name + " (" + host + ")";
+        return host != null ? name + " (" + host + ")" : name;
     }
 }

@@ -18,16 +18,19 @@ package com.lttldrgn.portochat.common.network;
 
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
+import java.io.EOFException;
 import java.io.IOException;
 import java.net.Socket;
+import java.util.Collections;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import javax.crypto.SecretKey;
 import com.lttldrgn.portochat.common.User;
-import com.lttldrgn.portochat.common.Util;
-import com.lttldrgn.portochat.common.encryption.EncryptionManager;
 import com.lttldrgn.portochat.common.protocol.DefaultData;
 import com.lttldrgn.portochat.common.network.event.NetEvent;
 import com.lttldrgn.portochat.common.network.event.NetListener;
@@ -45,16 +48,20 @@ import com.lttldrgn.portochat.server.UserDatabase;
 public class ConnectionHandler {
 
     private static final Logger logger = Logger.getLogger(ConnectionHandler.class.getName());
+    /** Largest frame that fits the unsigned short length prefix */
+    static final int MAX_FRAME_LENGTH = 65535;
     private String name = "TCPSocket";
     
     private Socket clientSocket = null;
     private List<NetListener> listeners = null;
     private LinkedBlockingQueue<NetData> writeQueue = null;
 
-    private IncomingThread incomingThread = null;
+    // A server has one task for each connected client
+    private final Set<IncomingTask> incomingTasks = ConcurrentHashMap.newKeySet();
     private OutgoingThread outgoingThread = null;
     protected UserDatabase userDatabase = null;
     private User serverUser = null;
+    private ChatHandler chatHandler = null; // only for a client
     private volatile boolean isClientSocket = false;
 
     /*
@@ -68,26 +75,38 @@ public class ConnectionHandler {
         userDatabase = UserDatabase.getInstance();
     }
 
-    /*
-     * This method connects to a specified host and port
-     * 
+    /**
+     * This method connects to a specified host and port. Call this only once
+     * per instance. Create a new ConnectionHandler to reconnect.
+     *
      * @param host the hostname
      * @param port the port number
-     * 
+     *
      * @return true if successful
+     *
+     * @throws IOException If the connection can't be made
      */
     public boolean connect(String host, int port) throws IOException {
 
         serverUser = new User();
         serverUser.setHost(host);
 
-        // TODO cleanup old handlers on reconnect?
-        serverUser.addHandler(new ChatHandler());
+        chatHandler = new ChatHandler();
+        serverUser.addHandler(chatHandler);
         isClientSocket = true;
         clientSocket = new Socket(host, port);
         startProcessingThreads(clientSocket);
 
         return clientSocket.isConnected();
+    }
+
+    /**
+     * Encrypts a client's connection from now on
+     *
+     * @param secretKey The key received from the server
+     */
+    public void setServerSecretKey(SecretKey secretKey) {
+        chatHandler.setServerSecretKey(secretKey);
     }
 
     /**
@@ -106,8 +125,11 @@ public class ConnectionHandler {
      * @param socket The socket
      */
     protected void startProcessingThreads(Socket socket) {
-        incomingThread = new IncomingThread(socket);
-        incomingThread.start();
+        IncomingTask incomingTask = new IncomingTask(socket);
+        incomingTasks.add(incomingTask);
+        Thread.ofVirtual()
+                .name("Incoming " + socket.getRemoteSocketAddress())
+                .start(incomingTask);
 
         if (outgoingThread == null) {
             outgoingThread = new OutgoingThread();
@@ -115,14 +137,38 @@ public class ConnectionHandler {
         }
     }
 
-    /*
+    /**
      * This method writes the data to the specified socket
-     * 
+     *
      * @param socket The socket
      * @param defaultData the data to be sent
      */
     public void writeData(Socket socket, DefaultData defaultData) {
+        writeData(socket, defaultData, false);
+    }
+
+    /**
+     * Writes a last message to the socket. The remote end then sees the end of
+     * the stream, and the connection is cleaned up once it closes its side.
+     * Closing the socket here instead could discard the message.
+     *
+     * @param socket The socket
+     * @param defaultData the data to be sent
+     */
+    public void writeLastData(Socket socket, DefaultData defaultData) {
+        writeData(socket, defaultData, true);
+    }
+
+    /**
+     * Queues a message for the outgoing thread
+     *
+     * @param socket The socket
+     * @param defaultData The data to be sent
+     * @param last True to end the stream after this message
+     */
+    private void writeData(Socket socket, DefaultData defaultData, boolean last) {
         NetData netData = new NetData();
+        netData.last = last;
         netData.socket = socket;
         defaultData.populate();
         netData.data = defaultData.toByteArray();
@@ -165,10 +211,11 @@ public class ConnectionHandler {
      * Fires incoming messages
      * 
      * @param socket The socket this message came from
-     * @param defulatData the data to be sent
+     * @param defaultData the data that was received or generated
+     * @param local true if the data was generated locally rather than received from the network
      */
-    private void fireIncomingMessage(Socket socket, DefaultData defaultData) {
-        NetEvent e = new NetEvent(socket, defaultData);
+    private void fireIncomingMessage(Socket socket, DefaultData defaultData, boolean local) {
+        NetEvent e = new NetEvent(socket, defaultData, local);
 
         if (listeners != null) {
 
@@ -196,7 +243,7 @@ public class ConnectionHandler {
      * Cleans up everything after socket is disconnected
      */
     protected synchronized void cleanup() {
-        incomingThread.shutdown();
+        incomingTasks.forEach(IncomingTask::shutdown);
         if (clientSocket != null) {
             try {
                 clientSocket.close();
@@ -208,14 +255,15 @@ public class ConnectionHandler {
         }
 
         writeQueue.clear();
-        // TODO: Should listeners be cleared also?
+        // Listeners are kept: each IncomingTask still has to report its disconnect
     }
 
     private List<BufferHandler> getHandlers(Socket socket) {
         User user = (serverUser != null
                 ? serverUser : userDatabase.getUserOfSocket(socket));
 
-        return user.getHandlers();
+        // user can be null if the socket disconnected after data was queued
+        return (user != null ? user.getHandlers() : Collections.emptyList());
     }
 
     private void removeHandler(Socket socket, BufferHandler handler) {
@@ -227,18 +275,17 @@ public class ConnectionHandler {
     }
 
     /**
-     * This class is used to processIncoming incoming data.
+     * This class is used to processIncoming incoming data. Each connection
+     * runs one of these on its own virtual thread.
      */
-    private class IncomingThread extends Thread {
+    private class IncomingTask implements Runnable {
 
         private final Socket incomingSocket;
         private DataInputStream inputStream;
         private User user = null;
         private volatile boolean processingIncoming = true;
 
-        public IncomingThread(Socket incomingSocket) {
-            super("IncomingThread");
-
+        public IncomingTask(Socket incomingSocket) {
             this.incomingSocket = incomingSocket;
             user = userDatabase.getUserOfSocket(incomingSocket);
             try {
@@ -250,21 +297,20 @@ public class ConnectionHandler {
 
         /**
          * Read a single message from the stream
-         * @param bis
-         * @return 
+         *
+         * @return The message without its length prefix (null if the connection
+         *         was closed or failed)
          */
         private byte[] readMessage() {
             byte buffer[];
             try {
                 int length = inputStream.readUnsignedShort();
-                int bytesRead = 0;
                 buffer = new byte[length];
-                while (bytesRead != -1 && bytesRead < length) {
-                    bytesRead += inputStream.read(buffer);
-                }
-                if (bytesRead > length) {
-                    logger.log(Level.WARNING, "Read too much data");
-                }
+                inputStream.readFully(buffer);
+            } catch (EOFException ex) {
+                // remote end closed the connection
+                logger.log(Level.FINE, "End of stream", ex);
+                buffer = null;
             } catch (IOException ex) {
                 if (processingIncoming) {
                     // unexpected error so log error
@@ -275,9 +321,21 @@ public class ConnectionHandler {
             return buffer;
         }
 
+        /**
+         * Stops this task. Closing the socket ends a read in progress.
+         */
         void shutdown() {
-            this.processingIncoming = false;
-            this.interrupt();
+            processingIncoming = false;
+            closeSocket();
+        }
+
+        private void closeSocket() {
+            try {
+                incomingSocket.close();
+            } catch (IOException ex) {
+                reportError(user, Level.INFO,
+                        "Error when closing socket", ex);
+            }
         }
 
         @Override
@@ -285,54 +343,72 @@ public class ConnectionHandler {
 
             byte[] buffer;
 
-            while (processingIncoming && (buffer = readMessage()) != null) {
-
-                for (BufferHandler handler : getHandlers(incomingSocket)) {
-
-                    // If finished go to next, remove on outgoing
-                    if (handler.isFinished()) {
-                        continue;
-                    }
-
-                    handler.processIncoming(incomingSocket, buffer, buffer.length);
-
-                    // Retrieve any data that needs to be sent to listeners
-                    List<DefaultData> listenerDataList = handler.getListenerData();
-                    if (listenerDataList != null
-                            && listenerDataList.size() > 0) {
-                        for (DefaultData defaultData : listenerDataList) {
-                            fireIncomingMessage(incomingSocket, defaultData);
-                        }
-                    }
-
-                    // Retrieve any data that needs to be sent to the socket
-                    List<DefaultData> socketDataList = handler.getSocketData();
-                    if (socketDataList != null
-                            && socketDataList.size() > 0) {
-                        for (DefaultData defaultData : socketDataList) {
-
-                            writeData(incomingSocket, defaultData);
-                        }
-                    }
-
-                    // If this handler consumes the message, stop iterating
-                    if (handler.isMessageConsumed()) {
-                        break;
-                    }
+            // inputStream is null if the socket closed before this task was created
+            while (processingIncoming && inputStream != null
+                    && (buffer = readMessage()) != null) {
+                try {
+                    processMessage(buffer);
+                } catch (RuntimeException ex) {
+                    // Leave the loop so the disconnect below still runs.
+                    // Otherwise the user would never be cleaned up.
+                    reportError(user, Level.SEVERE,
+                            "Error processing message, disconnecting", ex);
+                    break;
                 }
             }
 
             try {
                 sendUserDisconnect();
-                incomingSocket.close();
-            } catch (IOException ex) {
-                reportError(user, Level.INFO,
-                        "Error when closing socket", ex);
+            } catch (RuntimeException ex) {
+                reportError(user, Level.SEVERE,
+                        "Error sending user disconnect", ex);
+            } finally {
+                closeSocket();
+                incomingTasks.remove(this);
             }
         }
         
         /**
-         * Sends a disconnect message for the user associated to this thread
+         * Runs a single message through the socket's handlers
+         *
+         * @param buffer The message read from the socket
+         */
+        private void processMessage(byte[] buffer) {
+            for (BufferHandler handler : getHandlers(incomingSocket)) {
+
+                // If finished go to next, remove on outgoing
+                if (handler.isFinished()) {
+                    continue;
+                }
+
+                handler.processIncoming(incomingSocket, buffer, buffer.length);
+
+                // Retrieve any data that needs to be sent to listeners
+                List<DefaultData> listenerDataList = handler.getListenerData();
+                if (listenerDataList != null && !listenerDataList.isEmpty()) {
+                    for (DefaultData defaultData : listenerDataList) {
+                        fireIncomingMessage(incomingSocket, defaultData, false);
+                    }
+                }
+
+                // Retrieve any data that needs to be sent to the socket
+                List<DefaultData> socketDataList = handler.getSocketData();
+                if (socketDataList != null && !socketDataList.isEmpty()) {
+                    for (DefaultData defaultData : socketDataList) {
+
+                        writeData(incomingSocket, defaultData);
+                    }
+                }
+
+                // If this handler consumes the message, stop iterating
+                if (handler.isMessageConsumed()) {
+                    break;
+                }
+            }
+        }
+
+        /**
+         * Sends a disconnect message for the user associated to this task
          * 
          */
         protected void sendUserDisconnect() {
@@ -344,13 +420,10 @@ public class ConnectionHandler {
                     // Hasn't set a username yet
                     theUser = new User();
                     theUser.setName("unknown");
-                    theUser.setHost(incomingSocket.getInetAddress().getHostName());
                 }
-            } else {
-                EncryptionManager.getInstance().setServerSecretKey(null);
             }
             ProtoMessage userConnectStatus = new ProtoMessage(ProtoUtil.createUserConnectionStatus(theUser, false));
-            fireIncomingMessage(incomingSocket, userConnectStatus);
+            fireIncomingMessage(incomingSocket, userConnectStatus, true);
         }
     }
 
@@ -371,56 +444,19 @@ public class ConnectionHandler {
                 while (processingOutbound) {
                     NetData netData = writeQueue.take();
 
-                    byte[] data;
                     user = userDatabase.getUserOfSocket(netData.socket);
-                    for (BufferHandler handler : getHandlers(netData.socket)) {
-                        
-                        if (handler.isFinished()
-                                && (handler.getSocketData() == null
-                                || handler.getSocketData().isEmpty())) {
-                            // If the hander is finished and has no response,
-                            // remove the handler 
-                            removeHandler(netData.socket, handler);
-                            continue;
+                    try {
+                        writeNetData(netData, user);
+                        if (netData.last) {
+                            netData.socket.shutdownOutput();
                         }
-
-                        data = handler.processOutgoing(netData);
-
-                        if (data != null) {
-                            try {
-                                DataOutputStream dos = new DataOutputStream(
-                                        netData.socket.getOutputStream());
-                                if (logger.isLoggable(Level.FINEST)) {
-                                    logger.log(Level.FINEST, "{0} is writing:{1}",
-                                            new Object[]{handler, Util.byteArrayToHexString(data)});
-                                }
-                                dos.writeShort(data.length);
-                                dos.write(data);
-                                dos.flush();
-                            } catch (IOException ex) {
-                                if (isClientSocket) {
-                                    processingOutbound = false;
-                                    reportError(user, Level.INFO,
-                                        "Closing connection to server due to exception", ex);
-                                } else {
-                                    // just log and let the IncomingThread code
-                                    // clean up the user information
-                                    reportError(user, Level.INFO,
-                                        "Closing connection to client due to exception", ex);
-                                }
-                                break;
-                            }
-                        }
-
-                        // If handler is finished, remove it
-                        if (handler.isFinished()) {
-                            removeHandler(netData.socket, handler);
-                        }
-
-                        // If this handler consumes the message, stop iterating
-                        if (handler.isMessageConsumed()) {
-                            break;
-                        }
+                    } catch (IOException ex) {
+                        reportError(user, Level.INFO, "Error ending output", ex);
+                    } catch (RuntimeException ex) {
+                        // drop this message but keep the thread alive, since
+                        // it services every socket on the server
+                        reportError(user, Level.SEVERE,
+                                "Error writing data, message dropped", ex);
                     }
                 }
             } catch (InterruptedException ex) {
@@ -429,6 +465,70 @@ public class ConnectionHandler {
                 reportError(user, level, "Exiting outgoing thread due to interruption", ex);
             } finally {
                 cleanup();
+            }
+        }
+
+        /**
+         * Runs the data through the socket's handlers and writes the result
+         *
+         * @param netData The data to write
+         * @param user The user of the socket (can be null)
+         */
+        private void writeNetData(NetData netData, User user) {
+            byte[] data;
+            for (BufferHandler handler : getHandlers(netData.socket)) {
+
+                if (handler.isFinished()
+                        && (handler.getSocketData() == null
+                        || handler.getSocketData().isEmpty())) {
+                    // If the hander is finished and has no response,
+                    // remove the handler
+                    removeHandler(netData.socket, handler);
+                    continue;
+                }
+
+                data = handler.processOutgoing(netData);
+
+                if (data != null && data.length > MAX_FRAME_LENGTH) {
+                    // The length prefix would be cut off, and the remote end
+                    // couldn't make sense of anything sent after this
+                    logger.log(Level.SEVERE, "Message of {0} bytes is too long, dropped",
+                            data.length);
+                } else if (data != null) {
+                    try {
+                        DataOutputStream dos = new DataOutputStream(
+                                netData.socket.getOutputStream());
+                        if (logger.isLoggable(Level.FINEST)) {
+                            logger.log(Level.FINEST, "{0} is writing {1} bytes",
+                                    new Object[]{handler, data.length});
+                        }
+                        dos.writeShort(data.length);
+                        dos.write(data);
+                        dos.flush();
+                    } catch (IOException ex) {
+                        if (isClientSocket) {
+                            processingOutbound = false;
+                            reportError(user, Level.INFO,
+                                "Closing connection to server due to exception", ex);
+                        } else {
+                            // just log and let the IncomingTask code
+                            // clean up the user information
+                            reportError(user, Level.INFO,
+                                "Closing connection to client due to exception", ex);
+                        }
+                        break;
+                    }
+                }
+
+                // If handler is finished, remove it
+                if (handler.isFinished()) {
+                    removeHandler(netData.socket, handler);
+                }
+
+                // If this handler consumes the message, stop iterating
+                if (handler.isMessageConsumed()) {
+                    break;
+                }
             }
         }
 
@@ -470,13 +570,14 @@ public class ConnectionHandler {
         public Socket socket = null;
         public byte[] data = null;
         public boolean canBeEncrypted;
+        private boolean last = false;
         
         @Override
         public String toString() {
             StringBuilder sb = new StringBuilder();
             sb.append(socket.getInetAddress());
-            sb.append("> ");
-            sb.append(Util.byteArrayToHexString(data));
+            sb.append("> Length: ");
+            sb.append(data.length);
             
             return sb.toString();
         }

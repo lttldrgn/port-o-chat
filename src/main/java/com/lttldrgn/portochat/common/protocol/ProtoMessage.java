@@ -66,15 +66,25 @@ public class ProtoMessage extends DefaultData {
         super.parse(dis);
         try {
             int dataLength = dis.readInt();
-            byte data[] = new byte[dataLength];
-            int bytesRead = dis.read(data, 0, dataLength);
-            if (bytesRead != dataLength) {
-                logger.log(Level.SEVERE, "Bytes read doesn''t match length. Actual: {0} Expected: {1}", new Object[]{bytesRead, dataLength});
+            // the length comes from the network, so check it before allocating
+            if (dataLength < 0 || dataLength > dis.available()) {
+                logger.log(Level.WARNING, "Invalid message length: {0}", dataLength);
+                return;
             }
+            byte data[] = new byte[dataLength];
+            dis.readFully(data);
             message = Portochat.PortoChatMessage.parseFrom(data);
         } catch (IOException ex) {
-            Logger.getLogger(ProtoMessage.class.getName()).log(Level.SEVERE, "Error decoding message", ex);
+            logger.log(Level.WARNING, "Error decoding message", ex);
         }
+    }
+
+    /**
+     * @return false if parsing failed and there is no message
+     */
+    @Override
+    public boolean isValid() {
+        return message != null;
     }
 
     public void setCanBeEncrypted(boolean canBeEncrypted) {

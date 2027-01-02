@@ -177,6 +177,14 @@ public abstract class DefaultData {
     }
     
     /**
+     * @return true if the data was parsed successfully and can be handed
+     *          to listeners
+     */
+    public boolean isValid() {
+        return true;
+    }
+
+    /**
      * Retrieve if this data can be encrypted
      * @return True if data allows encryption
      */
