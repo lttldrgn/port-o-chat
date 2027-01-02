@@ -1,4 +1,4 @@
-import { MemoryKeyStorage, type KeyStorage } from '@core/mls/identity'
+import { MemoryKeyStorage, NamedKeyStorage, type KeyStorage } from '@core/mls/identity'
 
 const PREFIX = 'portochat:key:'
 
@@ -12,10 +12,10 @@ export function createBrowserKeyStorage(): KeyStorage {
   try {
     localStorage.setItem(PREFIX, '')
     localStorage.removeItem(PREFIX)
-    storage = {
-      get: (name) => localStorage.getItem(PREFIX + name),
-      set: (name, value) => localStorage.setItem(PREFIX + name, value)
-    }
+    storage = new NamedKeyStorage(
+      (name) => localStorage.getItem(PREFIX + name),
+      (name, value) => localStorage.setItem(PREFIX + name, value)
+    )
   } catch {
     storage = new MemoryKeyStorage()
   }

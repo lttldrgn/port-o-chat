@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { DEFAULT_SERVER_PORT, MAX_NICKNAME_LENGTH } from '@shared/constants'
+import { DEFAULT_SERVER_PORT, MAX_NICKNAME_LENGTH, NAME_RULE } from '@shared/constants'
 import { useStore } from '../state/store'
+import { filterName } from '../utils/filterName'
 import styles from './AuthLayout.module.css'
 
 export function HostSetupScreen() {
@@ -19,7 +20,7 @@ export function HostSetupScreen() {
 
   useEffect(() => {
     window.portochat.getConfig().then((config) => {
-      if (config.lastNickname) setNickname(config.lastNickname)
+      if (config.lastNickname) setNickname(filterName(config.lastNickname))
       if (config.lastPort) setPort(String(config.lastPort))
     })
   }, [])
@@ -83,14 +84,15 @@ export function HostSetupScreen() {
 
         <div className={styles.field}>
           <label className={styles.label} htmlFor="nickname">
-            Nickname
+            Nickname{' '}
+            <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>({NAME_RULE})</span>
           </label>
           <input
             id="nickname"
             className={styles.input}
             value={nickname}
             maxLength={MAX_NICKNAME_LENGTH}
-            onChange={(e) => setNickname(e.target.value)}
+            onChange={(e) => setNickname(filterName(e.target.value))}
             onKeyDown={(e) => e.key === 'Enter' && handleStart()}
             autoFocus
           />

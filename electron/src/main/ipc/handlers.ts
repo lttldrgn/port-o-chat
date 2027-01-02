@@ -35,7 +35,8 @@ export class SessionController {
   private overlayIconCache = new Map<number, Electron.NativeImage>()
 
   private readonly chat = new ChatController({
-    keyStorage: new FileKeyStorage(join(app.getPath('userData'), 'keys')),
+    // The folder of the Java app, so that a user has the same key in both
+    keyStorage: new FileKeyStorage(join(app.getPath('home'), '.port-o-chat')),
     createTransport: () => new TcpClient(),
     emit: (channel, payload) => this.send(channel, payload)
   })

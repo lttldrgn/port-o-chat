@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react'
-import { MAX_NICKNAME_LENGTH } from '@shared/constants'
+import { MAX_NICKNAME_LENGTH, NAME_RULE } from '@shared/constants'
 import { useStore } from '../state/store'
 import { conversationKey, type ConversationRef } from '../state/types'
+import { filterName } from '../utils/filterName'
 import { ConfirmDialog } from './ConfirmDialog'
 import { CreateChannelDialog } from './CreateChannelDialog'
 import styles from './Sidebar.module.css'
@@ -141,7 +142,8 @@ export function Sidebar({
               autoFocus
               value={renameDraft}
               maxLength={MAX_NICKNAME_LENGTH}
-              onChange={(e) => setRenameDraft(e.target.value)}
+              title={`Only ${NAME_RULE}`}
+              onChange={(e) => setRenameDraft(filterName(e.target.value))}
               onBlur={submitRename}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') submitRename()

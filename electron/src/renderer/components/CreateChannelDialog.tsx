@@ -1,6 +1,7 @@
 import { useState } from 'react'
-import { MAX_CHANNEL_NAME_LENGTH } from '@shared/constants'
+import { MAX_CHANNEL_NAME_LENGTH, NAME_RULE } from '@shared/constants'
 import authStyles from '../screens/AuthLayout.module.css'
+import { filterName } from '../utils/filterName'
 import { Modal } from './Modal'
 
 export function CreateChannelDialog({
@@ -13,9 +14,8 @@ export function CreateChannelDialog({
   const [name, setName] = useState('')
 
   function submit(): void {
-    const trimmed = name.trim().replace(/^#/, '')
-    if (!trimmed) return
-    onCreate(`#${trimmed}`)
+    if (!name) return
+    onCreate(`#${name}`)
     onClose()
   }
 
@@ -23,7 +23,8 @@ export function CreateChannelDialog({
     <Modal title="Join or create a channel" onClose={onClose}>
       <div className={authStyles.field}>
         <label className={authStyles.label} htmlFor="channel-name">
-          Channel name
+          Channel name{' '}
+          <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>({NAME_RULE})</span>
         </label>
         <input
           id="channel-name"
@@ -32,7 +33,7 @@ export function CreateChannelDialog({
           maxLength={MAX_CHANNEL_NAME_LENGTH - 1}
           placeholder="general"
           autoFocus
-          onChange={(e) => setName(e.target.value)}
+          onChange={(e) => setName(filterName(e.target.value))}
           onKeyDown={(e) => e.key === 'Enter' && submit()}
         />
       </div>

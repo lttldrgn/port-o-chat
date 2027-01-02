@@ -9,6 +9,7 @@ import type {
 } from '@shared/protocolTypes'
 import {
   type AppState,
+  type ChatLine,
   type ConversationRef,
   type Phase,
   type ReconnectStatus,
@@ -28,9 +29,10 @@ export type Action =
   | { type: 'CHANNEL_LIST'; channels: ChannelDto[] }
   | { type: 'CHANNEL_ADDED'; channel: ChannelDto }
   | { type: 'CHANNEL_REMOVED'; name: string }
-  | { type: 'CHANNEL_JOIN_PART'; event: ChannelJoinPartEvent }
+  | { type: 'CHANNEL_JOIN_PART'; event: ChannelJoinPartEvent; timestamp: number }
   | { type: 'CHANNEL_TOPIC_CHANGED'; channel: string; topic: string }
   | { type: 'CHAT_MESSAGE'; message: ChatMessageDto }
+  | { type: 'INFO_LINE'; key: string; text: string; timestamp: number }
   | { type: 'CLEAR_MESSAGES'; key: string }
   | { type: 'OPEN_CONVERSATION'; ref: ConversationRef }
   | { type: 'CLOSE_CONVERSATION'; ref: ConversationRef }
@@ -57,6 +59,25 @@ function omitKey<T>(record: Record<string, T>, key: string): Record<string, T> {
   const next = { ...record }
   delete next[key]
   return next
+}
+
+/** Adds a line that isn't a message. It doesn't count as unread. */
+function addInfoLine(
+  messages: AppState['messages'],
+  key: string,
+  text: string,
+  timestamp: number
+): AppState['messages'] {
+  const lines: ChatLine[] = messages[key] ?? []
+  // Lines are only ever removed all at once, so the position is unique
+  return { ...messages, [key]: [...lines, { infoId: `info-${lines.length}`, text, timestamp }] }
+}
+
+function describeJoinPart(event: ChannelJoinPartEvent, name: string): string {
+  let text = `${name} has left the channel`
+  if (event.joined) text = `${name} has joined the channel`
+  else if (event.disconnected) text = `${name} has disconnected from the server`
+  return text
 }
 
 export function reducer(state: AppState, action: Action): AppState {
@@ -160,15 +181,23 @@ export function reducer(state: AppState, action: Action): AppState {
     }
 
     case 'CHANNEL_JOIN_PART': {
-      const current = state.channelMembers[action.event.channel] ?? []
-      const members = action.event.joined
-        ? current.includes(action.event.userId)
-          ? current
-          : [...current, action.event.userId]
-        : current.filter((id) => id !== action.event.userId)
+      const { channel, userId, joined } = action.event
+      const current = state.channelMembers[channel] ?? []
+      const changed = current.includes(userId) !== joined
+      let members = current
+      if (changed) members = joined ? [...current, userId] : current.filter((id) => id !== userId)
+
+      const key = conversationKey({ type: 'channel', name: channel })
+      const isOpen = state.openConversations.some((c) => conversationKey(c) === key)
+      const name = state.users[userId]?.name
+      // Only some servers tell us about ourselves, so never show that
+      const showLine = changed && isOpen && !!name && userId !== state.myUserId
       return {
         ...state,
-        channelMembers: { ...state.channelMembers, [action.event.channel]: members }
+        channelMembers: { ...state.channelMembers, [channel]: members },
+        messages: showLine
+          ? addInfoLine(state.messages, key, describeJoinPart(action.event, name), action.timestamp)
+          : state.messages
       }
     }
 
@@ -194,6 +223,12 @@ export function reducer(state: AppState, action: Action): AppState {
             : state.firstUnreadMessageId
       }
     }
+
+    case 'INFO_LINE':
+      return {
+        ...state,
+        messages: addInfoLine(state.messages, action.key, action.text, action.timestamp)
+      }
 
     case 'CLEAR_MESSAGES':
       return { ...state, messages: { ...state.messages, [action.key]: [] } }

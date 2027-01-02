@@ -23,26 +23,58 @@ export interface MlsIdentity extends MlsMember {
  * here. Both methods throw if the storage fails.
  */
 export interface KeyStorage {
-  /** Returns null only if nothing was stored under this name. */
-  get(name: string): string | null
-  set(name: string, value: string): void
+  /** Returns the private key of a user of this computer. Null only if there is none. */
+  getIdentity(username: string): Uint8Array | null
+  /** Stores the private key of a new user. Throws if the user already has one. */
+  addIdentity(username: string, privateKey: Uint8Array): void
+  /** Returns the key (in hex) that a login trusts for a user. Null only if there is none. */
+  getKnownKey(login: string, server: string, username: string): string | null
+  /** Replaces the key that a login trusts for a user. */
+  setKnownKey(login: string, server: string, username: string, signatureKey: string): void
+}
+
+/** Keeps the keys as texts with a name, for places like localStorage. */
+export class NamedKeyStorage implements KeyStorage {
+  constructor(
+    private readonly read: (name: string) => string | null,
+    private readonly write: (name: string, value: string) => void
+  ) {}
+
+  getIdentity(username: string): Uint8Array | null {
+    const stored = this.read(entryName('identity', username))
+    return stored === null ? null : hexToBytes(stored)
+  }
+
+  addIdentity(username: string, privateKey: Uint8Array): void {
+    const name = entryName('identity', username)
+    if (this.read(name) !== null) throw new Error('This user already has a key')
+    this.write(name, bytesToHex(privateKey))
+  }
+
+  getKnownKey(login: string, server: string, username: string): string | null {
+    return this.read(entryName('known-key', login, server, username))
+  }
+
+  setKnownKey(login: string, server: string, username: string, signatureKey: string): void {
+    this.write(entryName('known-key', login, server, username), signatureKey)
+  }
 }
 
 /** Keeps the keys until the app closes. For tests, and browsers without usable storage. */
-export class MemoryKeyStorage implements KeyStorage {
-  private readonly values = new Map<string, string>()
-
-  get(name: string): string | null {
-    return this.values.get(name) ?? null
-  }
-
-  set(name: string, value: string): void {
-    this.values.set(name, value)
+export class MemoryKeyStorage extends NamedKeyStorage {
+  constructor() {
+    const values = new Map<string, string>()
+    super(
+      (name) => values.get(name) ?? null,
+      (name, value) => values.set(name, value)
+    )
   }
 }
 
 // JSON keeps the parts apart whatever characters the names contain
-const entryName = (...parts: string[]): string => JSON.stringify(parts)
+function entryName(...parts: string[]): string {
+  return JSON.stringify(parts)
+}
 
 /**
  * Loads the identity of a user, or creates it the first time. Throws if the
@@ -50,11 +82,10 @@ const entryName = (...parts: string[]): string => JSON.stringify(parts)
  * other users would see the new key as somebody else.
  */
 export function loadOrCreateIdentity(storage: KeyStorage, username: string): MlsIdentity {
-  const name = entryName('identity', username)
-  const stored = storage.get(name)
-  const privateKey = stored !== null ? hexToBytes(stored) : ed25519.utils.randomSecretKey()
+  const stored = storage.getIdentity(username)
+  const privateKey = stored ?? ed25519.utils.randomSecretKey()
   const signatureKey = bytesToHex(ed25519.getPublicKey(privateKey))
-  if (stored === null) storage.set(name, bytesToHex(privateKey))
+  if (stored === null) storage.addIdentity(username, privateKey)
   return { username, signatureKey, privateKey }
 }
 
@@ -74,8 +105,8 @@ export class KnownKeys {
   isTrusted(member: MlsMember): boolean {
     let trusted = false
     try {
-      const known = this.storage.get(this.nameFor(member.username))
-      if (known === null) this.storage.set(this.nameFor(member.username), member.signatureKey)
+      const known = this.storage.getKnownKey(this.login, this.server, member.username)
+      if (known === null) this.store(member)
       trusted = known === null || known === member.signatureKey
     } catch (err) {
       // Without the storage a changed key would go unnoticed
@@ -87,7 +118,7 @@ export class KnownKeys {
   getKey(username: string): string | null {
     let key: string | null = null
     try {
-      key = this.storage.get(this.nameFor(username))
+      key = this.storage.getKnownKey(this.login, this.server, username)
     } catch (err) {
       console.error('Unable to read the key of a user', err)
     }
@@ -98,7 +129,7 @@ export class KnownKeys {
   accept(member: MlsMember): boolean {
     let accepted = false
     try {
-      this.storage.set(this.nameFor(member.username), member.signatureKey)
+      this.store(member)
       accepted = true
     } catch (err) {
       console.error('Unable to store the key of a user', err)
@@ -106,7 +137,7 @@ export class KnownKeys {
     return accepted
   }
 
-  private nameFor(username: string): string {
-    return entryName('known-key', this.login, this.server, username)
+  private store(member: MlsMember): void {
+    this.storage.setKnownKey(this.login, this.server, member.username, member.signatureKey)
   }
 }

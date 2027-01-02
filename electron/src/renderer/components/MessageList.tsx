@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ChatMessageDto } from '@shared/protocolTypes'
+import { isInfoLine, type ChatLine } from '../state/types'
 import { avatarColorForUserId, initials } from '../utils/avatarColor'
 import { linkify } from '../utils/linkify'
 import { ConfirmDialog } from './ConfirmDialog'
@@ -11,8 +12,8 @@ function formatTime(ts: number): string {
   return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 }
 
-function isGroupedWithPrevious(current: ChatMessageDto, previous: ChatMessageDto | undefined): boolean {
-  if (!previous) return false
+function isGroupedWithPrevious(current: ChatMessageDto, previous: ChatLine | undefined): boolean {
+  if (!previous || isInfoLine(previous)) return false
   if (current.senderId !== previous.senderId) return false
   return current.timestamp - previous.timestamp <= GROUPING_WINDOW_MS
 }
@@ -40,7 +41,7 @@ export function MessageList({
   myNickname,
   firstUnreadMessageId
 }: {
-  messages: ChatMessageDto[]
+  messages: ChatLine[]
   myUserId: string | null
   myNickname: string
   /** clientMessageId of the first unread message, if any — renders a "New Messages" divider right before it. */
@@ -85,6 +86,13 @@ export function MessageList({
   return (
     <div className={styles.list} ref={listRef} onScroll={handleScroll}>
       {messages.map((message, i) => {
+        if (isInfoLine(message)) {
+          return (
+            <div key={message.infoId} className={styles.infoLine}>
+              <span className={styles.timestamp}>{formatTime(message.timestamp)}</span> {message.text}
+            </div>
+          )
+        }
         const isMine = message.senderId === myUserId
         const senderName = isMine ? 'You' : message.senderName
         // Avatar initials/color always derive from the real name, even for

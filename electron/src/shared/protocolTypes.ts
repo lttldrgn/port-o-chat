@@ -55,6 +55,8 @@ export interface ChannelJoinPartEvent {
   channel: string
   userId: string
   joined: boolean
+  /** True if the user left because the connection ended. */
+  disconnected?: boolean
 }
 
 export interface UserConnectionStatusEvent {

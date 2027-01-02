@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatMessageDto, UserDto } from '@shared/protocolTypes'
 import { reducer } from './reducer'
-import { conversationKey, initialState, type AppState } from './types'
+import { conversationKey, initialState, isInfoLine, type AppState } from './types'
 
 function baseState(overrides: Partial<AppState> = {}): AppState {
   return { ...initialState, myUserId: 'me', phase: 'chat', connection: 'connected', ...overrides }
@@ -247,5 +247,50 @@ describe('nickname result', () => {
     expect(taken.nameError).toBe('"mike" is already taken.')
     const invalid = reducer(baseState(), { type: 'NAME_RESULT', success: false, name: '', error: 'Too long.' })
     expect(invalid.nameError).toBe('Too long.')
+  })
+})
+
+describe('info lines', () => {
+  const key = conversationKey({ type: 'channel', name: '#general' })
+  const inChannel = (): AppState =>
+    baseState({
+      users: { me: userDto({ id: 'me', name: 'me' }), u1: userDto() },
+      channelMembers: { '#general': ['me'] },
+      openConversations: [{ type: 'channel', name: '#general' }]
+    })
+  const joinPart = (state: AppState, userId: string, joined: boolean, disconnected = false): AppState =>
+    reducer(state, {
+      type: 'CHANNEL_JOIN_PART',
+      event: { channel: '#general', userId, joined, disconnected },
+      timestamp: 1
+    })
+  const texts = (state: AppState): string[] =>
+    (state.messages[key] ?? []).map((line) => (isInfoLine(line) ? line.text : line.message))
+
+  it('shows who joins, leaves and disconnects, without counting it as unread', () => {
+    let state = joinPart(inChannel(), 'u1', true)
+    state = joinPart(state, 'u1', false)
+    state = joinPart(state, 'u1', true)
+    state = joinPart(state, 'u1', false, true)
+    expect(texts(state)).toEqual([
+      'mike has joined the channel',
+      'mike has left the channel',
+      'mike has joined the channel',
+      'mike has disconnected from the server'
+    ])
+    expect(new Set(state.messages[key]!.map((line) => isInfoLine(line) && line.infoId)).size).toBe(4)
+    expect(state.channelMembers['#general']).toEqual(['me'])
+    expect(state.unreadCounts).toEqual({})
+  })
+
+  it('shows nothing if nothing changed, for ourselves, or for a channel that is not open', () => {
+    expect(texts(joinPart(inChannel(), 'u1', false))).toEqual([])
+    expect(texts(joinPart({ ...inChannel(), channelMembers: {} }, 'me', true))).toEqual([])
+    expect(texts(joinPart({ ...inChannel(), openConversations: [] }, 'u1', true))).toEqual([])
+  })
+
+  it('can be added to any conversation', () => {
+    const state = reducer(baseState(), { type: 'INFO_LINE', key, text: 'Unknown command: /x', timestamp: 1 })
+    expect(texts(state)).toEqual(['Unknown command: /x'])
   })
 })

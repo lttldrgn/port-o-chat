@@ -37,9 +37,20 @@ export function Composer({ target, placeholder }: { target: ConversationRef; pla
       return
     }
 
+    const isAction = raw === '/me' || raw.startsWith('/me ')
+    if (raw.startsWith('/') && !isAction) {
+      // Keep the text, so a typo can be corrected
+      dispatch({
+        type: 'INFO_LINE',
+        key: conversationKey(target),
+        text: `Unknown command: ${raw.split(/\s/)[0]}`,
+        timestamp: Date.now()
+      })
+      return
+    }
+
     if (!connected) return
 
-    const isAction = raw === '/me' || raw.startsWith('/me ')
     const message = isAction ? raw.replace(/^\/me\s?/, '') : raw
     if (isAction && !message) {
       setText('')

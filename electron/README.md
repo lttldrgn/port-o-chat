@@ -123,14 +123,16 @@ are in [docs/CRYPTO.md](docs/CRYPTO.md).
 **Your messages are never written to disk, logged, or cached.** They are only
 in memory and disappear the moment the app closes.
 
-The app only saves this between launches, in its `userData` folder (in dev
-mode, `%APPDATA%/port-o-chat-electron` on Windows):
+The app only saves this between launches:
 
-- `config.json`: window size, your last nickname, and the last host and port
-- `keys`: your encryption keys, and the keys of the users you chatted with.
-  They contain the names of those users and the servers' addresses. Delete
-  the folder to start over, but others will then get a warning about your
-  new key.
+- `config.json` in its `userData` folder (in dev mode,
+  `%APPDATA%/port-o-chat-electron` on Windows): window size, your last
+  nickname, and the last host and port
+- `.port-o-chat` in your home folder: your encryption keys, and the keys of
+  the users you chatted with. They contain the names of those users and the
+  servers' addresses. The Java app uses the same files, so you have the same
+  key in both. Delete the folder to start over, but others will then get a
+  warning about your new key.
 
 The browser client keeps the nickname and the keys in `localStorage`.
 

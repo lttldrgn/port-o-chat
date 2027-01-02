@@ -14,12 +14,13 @@
  *   npm run test:java-interop -- <java-app>/build/install/<name>/lib
  */
 import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import net from 'node:net'
 import { tmpdir } from 'node:os'
 import { delimiter, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { WebSocket } from 'ws'
+import { FileKeyStorage } from '../../src/main/config/keyStorage'
 import { HostServer } from '../../src/main/net/hostServer'
 import { TestClient, until } from '../../src/main/net/testClient'
 import { MAX_MESSAGE_TEXT_LENGTH } from '../../src/shared/constants'
@@ -136,8 +137,13 @@ class JavaClient implements Client {
 class ElectronClient extends TestClient implements Client {
   name = ''
 
-  static async start(port: number, name: string, createTransport?: () => ChatTransport): Promise<ElectronClient> {
-    const client = new ElectronClient(createTransport)
+  static async start(
+    port: number,
+    name: string,
+    createTransport?: () => ChatTransport,
+    keyFolder?: string
+  ): Promise<ElectronClient> {
+    const client = new ElectronClient(createTransport, keyFolder ? new FileKeyStorage(keyFolder) : undefined)
     client.name = name
     await client.login(port, name)
     return client
@@ -354,6 +360,36 @@ async function checkElectronServer(): Promise<void> {
     await direct(java, electron, 'after')
     await direct(electron, java, 'after')
     for (const client of [java, electron]) client.close()
+  })
+
+  await check('Electron server: both apps use the same key files', async () => {
+    const other = await ElectronClient.start(port, 'other')
+    for (const [name, javaFirst] of [['shared one', true], ['shared zwö', false]] as const) {
+      const folder = join(workFolder, `shared-${javaFirst}`)
+      const keys: (string | null)[][] = []
+      for (const useJava of [javaFirst, !javaFirst, javaFirst]) {
+        const client = useJava
+          ? await JavaClient.login(port, name, folder)
+          : await ElectronClient.start(port, name, undefined, folder)
+        await until(`${name} to connect`, () => other.knows(name))
+        await direct(client, other, `hello ${keys.length}`)
+        await direct(other, client, `answer ${keys.length}`)
+        keys.push([(await client.keys(name))[0], (await client.keys('other'))[0]])
+        client.close()
+        await until(`${name} to disconnect`, () => !other.knows(name))
+      }
+      assert(!!keys[0]![0] && !!keys[0]![1], 'no keys')
+      assert(keys.every((k) => String(k) === String(keys[0])), 'the keys differ')
+      // Another file or a repeated line would mean that one app didn't find the other's
+      const files = readdirSync(folder)
+      assert(files.length === 2, `unexpected files: ${files}`)
+      const known = files.find((file) => file.startsWith('known-keys-'))!
+      // The user's own key may be in there as well
+      const lines = readFileSync(join(folder, known), 'utf8').trim().split('\n')
+      assert(new Set(lines).size === lines.length, 'a known key was stored twice')
+    }
+    assert(other.encryption.usersWithChangedKeys.length === 0, 'got a warning about a changed key')
+    other.close()
   })
 
   await check('Electron server: a Java client is told that it cannot join with a password set', async () => {

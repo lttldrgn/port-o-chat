@@ -17,7 +17,10 @@ each other. This app now implements the Java app's protocol instead:
   encryption, so it can join Java servers. The browser build uses WebSocket
   and can only join servers of this app.
 - Everything is encrypted. The checkbox for channels is gone.
-- Keys are now stored between launches. See [CRYPTO.md](CRYPTO.md).
+- Keys are now stored between launches, in the Java app's files. See
+  [CRYPTO.md](CRYPTO.md).
+- New user and channel names can only have the characters that the Java app's
+  input fields allow. Servers and clients still accept any name from others.
 - Channel topics and join passwords stayed, as extensions. See
   [PROTOCOL.md](PROTOCOL.md).
 

@@ -24,6 +24,8 @@ export const MAX_MESSAGE_TEXT_LENGTH = 2048
 export const MAX_NICKNAME_LENGTH = 24
 /** Including the leading #. */
 export const MAX_CHANNEL_NAME_LENGTH = 25
+/** What the Java app's input fields accept. Names of others can have any character. */
+export const NAME_RULE = 'letters A-Z, digits and _'
 export const MAX_CHANNEL_TOPIC_LENGTH = 200
 
 export const DEFAULT_SERVER_PORT = 3456

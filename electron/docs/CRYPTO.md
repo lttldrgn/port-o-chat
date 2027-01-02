@@ -76,7 +76,7 @@ never any chat content:
 
 | Build | Place |
 |---|---|
-| Desktop | The `keys` folder in the app's `userData` folder, readable only for your user account (on Windows through the permissions of your profile folder). The keys aren't encrypted, as in the Java app. |
+| Desktop | The `.port-o-chat` folder in your home folder, shared with the Java app. A user name has the same key and trusts the same keys in both. Your identity keys are readable only for your user account (on Windows, files created by this app rely on the permissions of your profile folder). The keys aren't encrypted. |
 | Browser | `localStorage` of the page. If the browser blocks that, only in memory. It depends on the address, so the same server under another address or port means a new key. |
 
 If a stored key can't be read, the app shows an error rather than replacing

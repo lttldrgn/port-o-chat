@@ -1,13 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { KnownKeys, loadOrCreateIdentity, MemoryKeyStorage, type KeyStorage } from './identity'
 
+const fail = (): never => {
+  throw new Error('disk error')
+}
 const broken: KeyStorage = {
-  get: () => {
-    throw new Error('disk error')
-  },
-  set: () => {
-    throw new Error('disk error')
-  }
+  getIdentity: fail,
+  addIdentity: fail,
+  getKnownKey: fail,
+  setKnownKey: fail
 }
 
 afterEach(() => vi.restoreAllMocks())
@@ -22,9 +23,13 @@ describe('loadOrCreateIdentity', () => {
 
   it('fails instead of replacing a key it cannot read', () => {
     expect(() => loadOrCreateIdentity(broken, 'alice')).toThrow()
-    const damaged: KeyStorage = { get: () => 'zz', set: vi.fn() }
+    const damaged: KeyStorage = {
+      ...broken,
+      getIdentity: () => new Uint8Array(5),
+      addIdentity: vi.fn()
+    }
     expect(() => loadOrCreateIdentity(damaged, 'alice')).toThrow()
-    expect(damaged.set).not.toHaveBeenCalled()
+    expect(damaged.addIdentity).not.toHaveBeenCalled()
   })
 })
 

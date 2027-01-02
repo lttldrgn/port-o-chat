@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
-import { MAX_NICKNAME_LENGTH } from '@shared/constants'
+import { MAX_NICKNAME_LENGTH, NAME_RULE } from '@shared/constants'
 import { useStore } from '../state/store'
+import { filterName } from '../utils/filterName'
 import styles from './AuthLayout.module.css'
 
 /**
@@ -133,7 +134,8 @@ export function BrowserJoinScreen() {
             <p className={styles.subtitle}>Pick a nickname to join.</p>
             <div className={styles.field}>
               <label className={styles.label} htmlFor="join-nickname">
-                Nickname
+                Nickname{' '}
+              <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>({NAME_RULE})</span>
               </label>
               <input
                 id="join-nickname"
@@ -141,7 +143,7 @@ export function BrowserJoinScreen() {
                 value={nickname}
                 maxLength={MAX_NICKNAME_LENGTH}
                 autoFocus
-                onChange={(e) => setNickname(e.target.value)}
+                onChange={(e) => setNickname(filterName(e.target.value))}
                 onKeyDown={(e) => e.key === 'Enter' && handleNicknameSubmit()}
               />
             </div>

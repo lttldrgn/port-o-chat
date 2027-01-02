@@ -380,12 +380,22 @@ export class ChatController {
     }
   }
 
-  private updateMembership(channel: string, userId: string, joined: boolean): void {
+  private updateMembership(
+    channel: string,
+    userId: string,
+    joined: boolean,
+    disconnected = false
+  ): void {
     const members = this.channelMembers.get(channel) ?? new Set<string>()
     if (joined) members.add(userId)
     else members.delete(userId)
     this.channelMembers.set(channel, members)
-    this.send<ChannelJoinPartEvent>(IPC_EVENT.channelJoinPart, { channel, userId, joined })
+    this.send<ChannelJoinPartEvent>(IPC_EVENT.channelJoinPart, {
+      channel,
+      userId,
+      joined,
+      disconnected
+    })
   }
 
   private handleConnectionStatus(user: portochat.IUserData, connected: boolean): void {
@@ -396,7 +406,7 @@ export class ChatController {
     } else {
       // The server doesn't send a ChannelPart for a lost connection
       for (const [channel, members] of this.channelMembers) {
-        if (members.has(id)) this.updateMembership(channel, id, false)
+        if (members.has(id)) this.updateMembership(channel, id, false, true)
       }
       this.usernames.delete(id)
       void this.encryptedChat?.userGone(id)

@@ -13,6 +13,20 @@ export function conversationKey(ref: ConversationRef): string {
   return ref.type === 'channel' ? `channel:${ref.name}` : `dm:${ref.userId}`
 }
 
+/** A line in a conversation that isn't a message, and only shown here. */
+export interface InfoLine {
+  /** For React list keys, like clientMessageId. Unique within the conversation. */
+  infoId: string
+  text: string
+  timestamp: number
+}
+
+export type ChatLine = ChatMessageDto | InfoLine
+
+export function isInfoLine(line: ChatLine): line is InfoLine {
+  return 'infoId' in line
+}
+
 /** Which conversation a given chat message belongs to, from the local user's point of view. */
 export function conversationRefForMessage(
   message: ChatMessageDto,
@@ -71,7 +85,7 @@ export interface AppState {
   channelMembers: Record<string, string[]>
   openConversations: ConversationRef[]
   activeConversation: ConversationRef | null
-  messages: Record<string, ChatMessageDto[]>
+  messages: Record<string, ChatLine[]>
   /** conversationKey -> how well it is protected. Absent for a direct conversation without messages so far. */
   encryptionStatuses: Record<string, EncryptionStatus>
   /** Names of users that now have another key than the trusted one. */
